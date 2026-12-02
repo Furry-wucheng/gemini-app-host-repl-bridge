@@ -5,7 +5,9 @@
   "type": "module",
   "license": "MIT",
   "os": [
-    "darwin"
+    "darwin",
+    "win32",
+    "linux"
   ],
   "engines": {
     "node": ">=22"

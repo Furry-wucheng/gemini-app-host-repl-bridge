@@ -165,9 +165,10 @@ async function run() {
     assert.equal(status.data.port, port);
 
     // 4. shell_exec basic + stateful cwd persistence
+    const isWin = process.platform === "win32";
     const tmpSub = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-cwd-"));
     const sh1 = await callTool("shell_exec", {
-      command: `cd "${tmpSub}" && pwd`,
+      command: isWin ? `Set-Location -LiteralPath "${tmpSub}"; (Get-Location).Path` : `cd "${tmpSub}" && pwd`,
       session_id: "s1",
       login: false,
     });
@@ -175,7 +176,7 @@ async function run() {
     assert.equal(fs.realpathSync(sh1.data.cwd), fs.realpathSync(tmpSub));
 
     const sh2 = await callTool("shell_exec", {
-      command: "pwd",
+      command: isWin ? "(Get-Location).Path" : "pwd",
       session_id: "s1",
       login: false,
     });
@@ -184,7 +185,7 @@ async function run() {
 
     // Non-zero exit code
     const shFail = await callTool("shell_exec", {
-      command: "echo fail-msg >&2; exit 7",
+      command: isWin ? "[Console]::Error.WriteLine('fail-msg'); exit 7" : "echo fail-msg >&2; exit 7",
       login: false,
     });
     assert.equal(shFail.isError, true);
@@ -198,7 +199,7 @@ async function run() {
 
     // 5. Background shell job lifecycle
     const bgStart = await callTool("shell_bg_start", {
-      command: "echo bg-started; sleep 30",
+      command: isWin ? "Write-Output 'bg-started'; Start-Sleep -Seconds 30" : "echo bg-started; sleep 30",
       login: false,
     });
     assert.equal(bgStart.isError, false);
