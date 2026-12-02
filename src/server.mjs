@@ -9,6 +9,7 @@ import { AuditLogger } from "./audit.mjs";
 import { JsReplRuntime } from "./js-repl.mjs";
 import { McpRouter } from "./mcp-protocol.mjs";
 import { OAuthProvider } from "./oauth.mjs";
+import { hydrateProcessEnvFromUserShell } from "./shell-env.mjs";
 import { ShellRuntime } from "./shell-runtime.mjs";
 
 const HOST = process.env.HOST_REPL_HOST || "127.0.0.1";
@@ -20,7 +21,25 @@ const AUDIT_ENABLED = process.env.HOST_REPL_AUDIT !== "0";
 const STDIO_MODE = process.argv.includes("--stdio");
 
 const startedAt = Date.now();
-const shellRuntime = new ShellRuntime();
+let shellEnvStatus = {
+  loaded: false,
+  skipped: false,
+  shell: process.env.HOST_REPL_SHELL || process.env.SHELL || "/bin/zsh",
+  duration_ms: 0,
+  var_count: 0,
+  error: null,
+};
+const shellEnvReady = hydrateProcessEnvFromUserShell().then((status) => {
+  shellEnvStatus = status;
+  if (!status.loaded && !status.skipped && status.error) {
+    console.error(`[host-repl-mcp] Failed to inherit user shell env (${status.shell}): ${status.error}`);
+  }
+  return status;
+});
+
+const shellRuntime = new ShellRuntime({
+  isShellEnvLoaded: () => shellEnvStatus.loaded,
+});
 const jsRepl = new JsReplRuntime();
 const auditLogger = new AuditLogger(STATE_DIR, AUDIT_ENABLED);
 const router = new McpRouter({
@@ -29,6 +48,8 @@ const router = new McpRouter({
   auditLogger,
   startedAt,
   port: STDIO_MODE ? null : PORT,
+  shellEnvReady,
+  getShellEnvStatus: () => ({ ...shellEnvStatus }),
 });
 
 // Direct stdio mode (useful for CLI clients like Antigravity CLI, Codex CLI, Claude Code)
@@ -293,6 +314,7 @@ if (STDIO_MODE) {
           activeSessions: sessions.size,
           activeSseStreams: allSseClients.size,
           oauth: oauthProvider.getStats(),
+          shellEnv: { ...shellEnvStatus },
           shell: shellRuntime.getStats(),
           jsRepl: jsRepl.getStats(),
         })

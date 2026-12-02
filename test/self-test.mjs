@@ -94,8 +94,20 @@ function createBridgeClient(stateDir, port) {
 }
 
 async function run() {
+  const isWin = process.platform === "win32";
   const port = await getFreePort();
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-test-"));
+  const zdotDir = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-zdotdir-"));
+  const customBinDir = "/tmp/host-repl-custom-rc-bin";
+  fs.writeFileSync(
+    path.join(zdotDir, ".zshrc"),
+    [
+      'echo "noisy-rc-startup-banner"',
+      'export TEST_RC_INHERITED_VAR="from-zshrc-ok"',
+      `export PATH="${customBinDir}:$PATH"`,
+    ].join("\n") + "\n",
+    "utf8"
+  );
   const token = crypto.randomBytes(24).toString("hex");
   fs.writeFileSync(path.join(stateDir, "token"), token + "\n", { mode: 0o600 });
 
@@ -103,6 +115,7 @@ async function run() {
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env,
+      ...(isWin ? {} : { ZDOTDIR: zdotDir, HOST_REPL_SHELL: "/bin/zsh" }),
       HOST_REPL_DIR: stateDir,
       HOST_REPL_PORT: String(port),
     },
@@ -158,14 +171,31 @@ async function run() {
       };
     };
 
-    // 3. host_status
+    // 3. host_status + startup interactive shell env inheritance
     const status = await callTool("host_status");
     assert.equal(status.isError, false);
     assert.equal(status.data.ok, true);
     assert.equal(status.data.port, port);
+    if (!isWin) {
+      assert.equal(status.data.shell_env.loaded, true);
+      assert.ok(status.data.shell_env.var_count > 0);
+
+      // 3b. Verify .zshrc env & PATH order inherited by both shell_exec (without rc banner noise) and js_eval
+      const rcShell = await callTool("shell_exec", {
+        command: 'printf "%s|%s" "$TEST_RC_INHERITED_VAR" "${PATH%%:*}"',
+      });
+      assert.equal(rcShell.isError, false);
+      assert.equal(rcShell.data.stdout, `from-zshrc-ok|${customBinDir}`);
+
+      const rcJs = await callTool("js_eval", {
+        session_id: "rc-check",
+        code: "process.env.TEST_RC_INHERITED_VAR",
+      });
+      assert.equal(rcJs.isError, false);
+      assert.equal(rcJs.data.result, "'from-zshrc-ok'");
+    }
 
     // 4. shell_exec basic + stateful cwd persistence
-    const isWin = process.platform === "win32";
     const tmpSub = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-cwd-"));
     const sh1 = await callTool("shell_exec", {
       command: isWin ? `Set-Location -LiteralPath "${tmpSub}"; (Get-Location).Path` : `cd "${tmpSub}" && pwd`,
@@ -255,6 +285,7 @@ async function run() {
     if (client) client.close();
     serverProc.kill("SIGTERM");
     fs.rmSync(stateDir, { recursive: true, force: true });
+    fs.rmSync(zdotDir, { recursive: true, force: true });
   }
 }
 

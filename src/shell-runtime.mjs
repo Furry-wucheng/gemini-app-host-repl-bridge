@@ -124,7 +124,8 @@ function appendRollingBuffer(existingBuf, chunk, maxBytes) {
 }
 
 export class ShellRuntime {
-  constructor() {
+  constructor({ isShellEnvLoaded = () => false } = {}) {
+    this.isShellEnvLoaded = isShellEnvLoaded;
     // sessionId -> { cwd, env, updatedAt }
     this.sessions = new Map();
     // jobId -> { id, command, cwd, pid, child, startedAt, finishedAt, exitCode, signal, stdout, stderr, stdoutTruncated, stderrTruncated }
@@ -159,7 +160,7 @@ export class ShellRuntime {
     timeout_ms,
     session_id,
     shell,
-    login = true,
+    login,
     max_output_bytes,
   }) {
     if (typeof command !== "string" || !command.trim()) {
@@ -169,6 +170,7 @@ export class ShellRuntime {
     const timeoutMs = clamp(timeout_ms, 500, MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS);
     const maxOutputBytes = clamp(max_output_bytes, 1024, 2 * 1024 * 1024, DEFAULT_MAX_OUTPUT_BYTES);
     const shellPath = shell || DEFAULT_SHELL;
+    const useLogin = typeof login === "boolean" ? login : !this.isShellEnvLoaded();
 
     const session = session_id ? this.getSession(session_id) : null;
     if (session && env && typeof env === "object") {
@@ -203,7 +205,7 @@ export class ShellRuntime {
       let stdoutTruncated = false;
       let stderrTruncated = false;
 
-      const child = spawn(shellPath, buildShellArgs(shellPath, wrappedScript, login), {
+      const child = spawn(shellPath, buildShellArgs(shellPath, wrappedScript, useLogin), {
         cwd: effectiveCwd,
         env: mergedEnv,
         detached: !IS_WIN,
@@ -285,12 +287,13 @@ export class ShellRuntime {
     });
   }
 
-  startBackground({ command, cwd, env, session_id, shell, login = true }) {
+  startBackground({ command, cwd, env, session_id, shell, login }) {
     if (typeof command !== "string" || !command.trim()) {
       throw new Error("Parameter 'command' must be a non-empty string.");
     }
 
     const shellPath = shell || DEFAULT_SHELL;
+    const useLogin = typeof login === "boolean" ? login : !this.isShellEnvLoaded();
     const session = session_id ? this.getSession(session_id) : null;
     const effectiveCwd = resolveCwd(cwd, session ? session.cwd : DEFAULT_CWD);
     const mergedEnv = {
@@ -300,7 +303,7 @@ export class ShellRuntime {
     };
 
     const jobId = `bg_${crypto.randomBytes(4).toString("hex")}`;
-    const child = spawn(shellPath, buildShellArgs(shellPath, command, login), {
+    const child = spawn(shellPath, buildShellArgs(shellPath, command, useLogin), {
       cwd: effectiveCwd,
       env: mergedEnv,
       detached: !IS_WIN,
