@@ -55,3 +55,27 @@ Additional OAuth environment variables:
 - `HOST_REPL_OAUTH_TOKEN_TTL` / `HOST_REPL_OAUTH_REFRESH_TTL`: Access/refresh token lifetimes in seconds
 
 > **Security note**: Never expose this server without HTTPS and a strong `HOST_REPL_OAUTH_PASSWORD`. Approving an OAuth client grants unsandboxed host shell and Node.js REPL access.
+
+## Multi-Node Hub Mode
+
+Run one central Hub with OAuth 2.1 and connect multiple machines (macOS, Windows, Linux servers, routers) behind a single MCP connector.
+
+1. Create a `nodes.json` (see `nodes.example.json`) defining `local_node` and remote `nodes` of type:
+   - `agent`: Reverse-tunnel SSE+POST agent (no public IP or open inbound port required)
+   - `http`: Direct Streamable HTTP upstream `host-repl` instance
+   - `ssh`: Zero-install SSH node (supports `shell_exec`, `shell_session_reset`, `host_status`)
+2. Start the Hub:
+   ```bash
+   HOST_REPL_NODES_CONFIG=/path/to/nodes.json \
+   HOST_REPL_OAUTH_ENABLED=1 \
+   HOST_REPL_OAUTH_PASSWORD="your-strong-password" \
+   node src/server.mjs
+   ```
+3. Connect any reverse-tunnel agent node (MacBook, Win11 desktop, etc.):
+   ```bash
+   HOST_REPL_NODE_ID=mac \
+   HOST_REPL_NODE_TOKEN="replace-with-random-token-for-mac" \
+   node src/server.mjs --connect https://your-hub.example.com
+   ```
+
+In Hub mode, MCP exposes `list_nodes` and adds an optional `node` parameter to all tools (`shell_exec`, `js_eval`, `shell_bg_*`, `host_status`).

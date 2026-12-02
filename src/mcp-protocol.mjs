@@ -1,7 +1,7 @@
 import os from "node:os";
 
 const SERVER_INFO = {
-  name: "gemini-mac-host-repl-bridge",
+  name: "gemini-host-repl-bridge",
   version: "1.0.0",
 };
 
@@ -9,7 +9,7 @@ const TOOLS = [
   {
     name: "shell_exec",
     description:
-      "Execute an unsandboxed shell command directly on the host macOS machine (outside Gemini's App Sandbox). Pass session_id to persist working directory (cd) and env overrides across calls.",
+      "Execute an unsandboxed shell command directly on the host machine (outside Gemini's App Sandbox). Pass session_id to persist working directory (cd) and env overrides across calls.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -237,6 +237,39 @@ const TOOLS = [
   },
 ];
 
+const LIST_NODES_TOOL = {
+  name: "list_nodes",
+  description:
+    "List all configured host nodes (local, reverse-tunnel agents, direct HTTP nodes, and SSH nodes) with their online status, platform, hostname, tags, and supported capabilities.",
+  annotations: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  inputSchema: {
+    type: "object",
+    properties: {},
+  },
+};
+
+function withNodeParam(tool) {
+  return {
+    ...tool,
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: {
+        node: {
+          type: "string",
+          description:
+            "Target node ID to execute on (call list_nodes to inspect available nodes and status; omit to use the hub default node).",
+        },
+        ...(tool.inputSchema?.properties || {}),
+      },
+    },
+  };
+}
+
 function summarizeForAudit(name, args) {
   if (!args || typeof args !== "object") return {};
   if (name === "shell_exec" || name === "shell_bg_start") {
@@ -257,7 +290,7 @@ function summarizeForAudit(name, args) {
 }
 
 export class McpRouter {
-  constructor({ shellRuntime, jsRepl, auditLogger, startedAt = Date.now(), port = null, shellEnvReady = null, getShellEnvStatus = null }) {
+  constructor({ shellRuntime, jsRepl, auditLogger, startedAt = Date.now(), port = null, shellEnvReady = null, getShellEnvStatus = null, nodeRegistry = null }) {
     this.shellRuntime = shellRuntime;
     this.jsRepl = jsRepl;
     this.auditLogger = auditLogger;
@@ -265,6 +298,14 @@ export class McpRouter {
     this.port = port;
     this.shellEnvReady = shellEnvReady;
     this.getShellEnvStatus = getShellEnvStatus;
+    this.nodeRegistry = nodeRegistry;
+  }
+
+  getTools() {
+    if (this.nodeRegistry?.enabled) {
+      return [LIST_NODES_TOOL, ...TOOLS.map(withNodeParam)];
+    }
+    return TOOLS;
   }
 
   async handleMessage(msg) {
@@ -307,7 +348,7 @@ export class McpRouter {
         return {
           jsonrpc: "2.0",
           id,
-          result: { tools: TOOLS },
+          result: { tools: this.getTools() },
         };
       }
 
@@ -336,8 +377,66 @@ export class McpRouter {
     }
   }
 
-  async callTool(name, args) {
+  async callTool(name, args = {}) {
     const startedAt = Date.now();
+    if (this.nodeRegistry?.enabled) {
+      if (name === "list_nodes") {
+        const payload = this.nodeRegistry.listNodes();
+        this.auditLogger?.write({
+          tool: name,
+          ok: true,
+          duration_ms: Date.now() - startedAt,
+        });
+        return {
+          isError: false,
+          content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+        };
+      }
+
+      let targetNodeId;
+      try {
+        targetNodeId = this.nodeRegistry.resolveNodeId(args?.node);
+      } catch (err) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: JSON.stringify({ ok: false, error: String(err?.message || err) }, null, 2) }],
+        };
+      }
+
+      if (!this.nodeRegistry.isLocalNode(targetNodeId)) {
+        const { node: _ignored, ...forwardArgs } = args || {};
+        try {
+          const remoteResult = await this.nodeRegistry.dispatch(targetNodeId, name, forwardArgs);
+          this.auditLogger?.write({
+            tool: name,
+            node: targetNodeId,
+            args: summarizeForAudit(name, forwardArgs),
+            ok: !remoteResult?.isError,
+            duration_ms: Date.now() - startedAt,
+          });
+          return remoteResult;
+        } catch (err) {
+          this.auditLogger?.write({
+            tool: name,
+            node: targetNodeId,
+            args: summarizeForAudit(name, forwardArgs),
+            ok: false,
+            error: String(err?.message || err),
+            duration_ms: Date.now() - startedAt,
+          });
+          return {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({ ok: false, node: targetNodeId, error: String(err?.message || err) }, null, 2),
+              },
+            ],
+          };
+        }
+      }
+    }
+
     if (this.shellEnvReady) {
       await this.shellEnvReady;
     }

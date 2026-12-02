@@ -5,9 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 
+import { runAgentClient } from "./agent.mjs";
 import { AuditLogger } from "./audit.mjs";
 import { JsReplRuntime } from "./js-repl.mjs";
 import { McpRouter } from "./mcp-protocol.mjs";
+import { NodeRegistry } from "./node-registry.mjs";
 import { OAuthProvider } from "./oauth.mjs";
 import { hydrateProcessEnvFromUserShell } from "./shell-env.mjs";
 import { ShellRuntime } from "./shell-runtime.mjs";
@@ -19,6 +21,12 @@ const STATE_DIR = process.env.HOST_REPL_DIR || path.join(HOME, ".local", "share"
 const TOKEN_PATH = path.join(STATE_DIR, "token");
 const AUDIT_ENABLED = process.env.HOST_REPL_AUDIT !== "0";
 const STDIO_MODE = process.argv.includes("--stdio");
+const CONNECT_ARG_IDX = process.argv.indexOf("--connect");
+const HUB_URL =
+  (CONNECT_ARG_IDX !== -1 ? process.argv[CONNECT_ARG_IDX + 1] : null) ||
+  process.env.HOST_REPL_HUB_URL ||
+  null;
+const AGENT_MODE = Boolean(HUB_URL);
 
 const startedAt = Date.now();
 let shellEnvStatus = {
@@ -42,18 +50,37 @@ const shellRuntime = new ShellRuntime({
 });
 const jsRepl = new JsReplRuntime();
 const auditLogger = new AuditLogger(STATE_DIR, AUDIT_ENABLED);
+const nodeRegistry =
+  STDIO_MODE || AGENT_MODE
+    ? null
+    : new NodeRegistry({
+        auditLogger,
+      });
+
 const router = new McpRouter({
   shellRuntime,
   jsRepl,
   auditLogger,
   startedAt,
-  port: STDIO_MODE ? null : PORT,
+  port: STDIO_MODE || AGENT_MODE ? null : PORT,
   shellEnvReady,
   getShellEnvStatus: () => ({ ...shellEnvStatus }),
+  nodeRegistry,
 });
 
 // Direct stdio mode (useful for CLI clients like Antigravity CLI, Codex CLI, Claude Code)
-if (STDIO_MODE) {
+if (AGENT_MODE) {
+  runAgentClient({
+    hubUrl: HUB_URL,
+    nodeToken: process.env.HOST_REPL_NODE_TOKEN || "",
+    nodeId: process.env.HOST_REPL_NODE_ID || null,
+    router,
+    shellRuntime,
+  }).catch((err) => {
+    console.error(`[host-repl-agent] fatal: ${err?.message || err}`);
+    process.exit(1);
+  });
+} else if (STDIO_MODE) {
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on("line", async (line) => {
     const trimmed = line.trim();
@@ -77,6 +104,7 @@ if (STDIO_MODE) {
     }
   });
   rl.on("close", () => {
+    nodeRegistry?.cleanupAll();
     shellRuntime.cleanupAll();
     process.exit(0);
   });
@@ -314,6 +342,7 @@ if (STDIO_MODE) {
           activeSessions: sessions.size,
           activeSseStreams: allSseClients.size,
           oauth: oauthProvider.getStats(),
+          hub: nodeRegistry ? nodeRegistry.getSummary() : { enabled: false },
           shellEnv: { ...shellEnvStatus },
           shell: shellRuntime.getStats(),
           jsRepl: jsRepl.getStats(),
@@ -323,6 +352,10 @@ if (STDIO_MODE) {
     }
 
     if (await oauthProvider.handleRequest(req, res, url)) {
+      return;
+    }
+
+    if (nodeRegistry && (await nodeRegistry.handleHttpRequest(req, res, url))) {
       return;
     }
 
@@ -378,6 +411,10 @@ if (STDIO_MODE) {
     if (oauthProvider.enabled) {
       const origin = oauthProvider.configuredPublicUrl || `http://${HOST === "0.0.0.0" ? "127.0.0.1" : HOST}:${PORT}`;
       console.log(`[host-repl-mcp] OAuth 2.1 enabled: ${origin}/.well-known/oauth-protected-resource`);
+    }
+    if (nodeRegistry?.enabled) {
+      const s = nodeRegistry.getSummary();
+      console.log(`[host-repl-mcp] Hub mode enabled: ${s.total_nodes} configured node(s), default='${s.default_node}'`);
     }
   });
 }

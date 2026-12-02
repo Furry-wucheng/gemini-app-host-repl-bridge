@@ -145,7 +145,7 @@ async function run() {
       capabilities: {},
       clientInfo: { name: "self-test", version: "1.0.0" },
     });
-    assert.equal(init.result.serverInfo.name, "gemini-mac-host-repl-bridge");
+    assert.equal(init.result.serverInfo.name, "gemini-host-repl-bridge");
     client.notify("notifications/initialized");
 
     const toolsResp = await client.request("tools/list");
