@@ -27,3 +27,30 @@ Run `npm test` in a regular terminal to execute the full HTTP + bridge integrati
 - Audit log: `~/.local/share/host-repl-mcp/audit.jsonl` (disable with `HOST_REPL_AUDIT=0`)
 - Direct stdio mode: `node src/server.mjs --stdio`
 - Uninstall: `bash scripts/uninstall.sh`
+
+## Remote MCP (OAuth 2.1)
+
+To expose this bridge as a remote Streamable HTTP MCP server (for example, as a Gemini Custom Connector on Windows behind a reverse proxy or tunnel), enable built-in OAuth 2.1 (RFC 9728 / RFC 8414 / RFC 7591 / PKCE S256):
+
+```bash
+HOST_REPL_OAUTH_ENABLED=1 \
+HOST_REPL_OAUTH_PASSWORD="your-strong-password" \
+HOST_REPL_PUBLIC_URL="https://your-tunnel-domain.example.com" \
+node src/server.mjs
+```
+
+Endpoints exposed when `HOST_REPL_OAUTH_ENABLED=1`:
+- `GET /.well-known/oauth-protected-resource` (RFC 9728)
+- `GET /.well-known/oauth-authorization-server` (RFC 8414)
+- `POST /oauth/register` (RFC 7591 dynamic client registration)
+- `GET / POST /oauth/authorize` (PKCE S256 + password-protected consent page)
+- `POST /oauth/token` (`authorization_code` + `refresh_token` with rotation)
+- `POST /oauth/revoke` (RFC 7009 token revocation)
+
+Additional OAuth environment variables:
+- `HOST_REPL_HOST`: Bind address (default `127.0.0.1`)
+- `HOST_REPL_OAUTH_PASSWORD`: Approval password required on the consent page (if omitted, a random password is generated at `~/.local/share/host-repl-mcp/oauth_password` with `0600` permissions)
+- `HOST_REPL_OAUTH_CLIENT_ID` / `HOST_REPL_OAUTH_CLIENT_SECRET` / `HOST_REPL_OAUTH_REDIRECT_URIS`: Optional pre-configured static OAuth client
+- `HOST_REPL_OAUTH_TOKEN_TTL` / `HOST_REPL_OAUTH_REFRESH_TTL`: Access/refresh token lifetimes in seconds
+
+> **Security note**: Never expose this server without HTTPS and a strong `HOST_REPL_OAUTH_PASSWORD`. Approving an OAuth client grants unsandboxed host shell and Node.js REPL access.

@@ -13,7 +13,8 @@
   "scripts": {
     "start": "node src/server.mjs",
     "stdio": "node src/server.mjs --stdio",
-    "test": "node test/self-test.mjs"
+    "test": "node test/self-test.mjs && node test/oauth-test.mjs",
+    "test:oauth": "node test/oauth-test.mjs"
   },
   "keywords": [
     "gemini",

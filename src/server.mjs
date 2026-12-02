@@ -8,9 +8,10 @@ import readline from "node:readline";
 import { AuditLogger } from "./audit.mjs";
 import { JsReplRuntime } from "./js-repl.mjs";
 import { McpRouter } from "./mcp-protocol.mjs";
+import { OAuthProvider } from "./oauth.mjs";
 import { ShellRuntime } from "./shell-runtime.mjs";
 
-const HOST = "127.0.0.1";
+const HOST = process.env.HOST_REPL_HOST || "127.0.0.1";
 const PORT = Number(process.env.HOST_REPL_PORT || 18766);
 const HOME = os.homedir();
 const STATE_DIR = process.env.HOST_REPL_DIR || path.join(HOME, ".local", "share", "host-repl-mcp");
@@ -59,23 +60,41 @@ if (STDIO_MODE) {
     process.exit(0);
   });
 } else {
-  if (!fs.existsSync(TOKEN_PATH)) {
+  const oauthProvider = new OAuthProvider({
+    stateDir: STATE_DIR,
+    auditLogger,
+    publicUrl: process.env.HOST_REPL_PUBLIC_URL || null,
+    defaultOrigin: `http://${HOST === "0.0.0.0" ? "127.0.0.1" : HOST}:${PORT}`,
+  });
+
+  let expectedStaticAuthBuf = null;
+  if (fs.existsSync(TOKEN_PATH)) {
+    const token = fs.readFileSync(TOKEN_PATH, "utf8").trim();
+    if (token) {
+      expectedStaticAuthBuf = Buffer.from(`Bearer ${token}`, "utf8");
+    }
+  }
+
+  if (!expectedStaticAuthBuf && !oauthProvider.enabled) {
     console.error(`[host-repl-mcp] Token file not found: ${TOKEN_PATH}`);
-    console.error("Run scripts/install.sh or create a 0600 token file first.");
+    console.error("Run scripts/install.sh, create a 0600 token file, or set HOST_REPL_OAUTH_ENABLED=1.");
     process.exit(1);
   }
-  const TOKEN = fs.readFileSync(TOKEN_PATH, "utf8").trim();
-  const EXPECTED_AUTH_BUF = Buffer.from(`Bearer ${TOKEN}`, "utf8");
 
   const sessions = new Map();
   const deletedSessions = new Set();
   const allSseClients = new Set();
 
-  function isAuthorized(req) {
+  function isStaticTokenAuthorized(req) {
+    if (!expectedStaticAuthBuf) return false;
     const auth = req.headers["authorization"] || "";
     const actualBuf = Buffer.from(auth, "utf8");
-    if (actualBuf.length !== EXPECTED_AUTH_BUF.length) return false;
-    return crypto.timingSafeEqual(actualBuf, EXPECTED_AUTH_BUF);
+    if (actualBuf.length !== expectedStaticAuthBuf.length) return false;
+    return crypto.timingSafeEqual(actualBuf, expectedStaticAuthBuf);
+  }
+
+  function isAuthorized(req) {
+    return isStaticTokenAuthorized(req) || oauthProvider.validateAccessToken(req);
   }
 
   function setCorsHeaders(res) {
@@ -85,7 +104,7 @@ if (STDIO_MODE) {
       "Access-Control-Allow-Headers",
       "Content-Type, Authorization, Accept, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID"
     );
-    res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
+    res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id, WWW-Authenticate");
   }
 
   function handleGetMcp(req, res) {
@@ -254,7 +273,7 @@ if (STDIO_MODE) {
   const server = http.createServer(async (req, res) => {
     setCorsHeaders(res);
 
-    const url = new URL(req.url || "/", `http://${HOST}:${PORT}`);
+    const url = new URL(req.url || "/", `http://${HOST === "0.0.0.0" ? "127.0.0.1" : HOST}:${PORT}`);
     const pathname = url.pathname;
 
     if (req.method === "OPTIONS") {
@@ -273,10 +292,15 @@ if (STDIO_MODE) {
           uptime_ms: Date.now() - startedAt,
           activeSessions: sessions.size,
           activeSseStreams: allSseClients.size,
+          oauth: oauthProvider.getStats(),
           shell: shellRuntime.getStats(),
           jsRepl: jsRepl.getStats(),
         })
       );
+      return;
+    }
+
+    if (await oauthProvider.handleRequest(req, res, url)) {
       return;
     }
 
@@ -287,7 +311,11 @@ if (STDIO_MODE) {
     }
 
     if (!isAuthorized(req)) {
-      res.writeHead(401, { "Content-Type": "text/plain" });
+      const headers = { "Content-Type": "text/plain" };
+      if (oauthProvider.enabled) {
+        headers["WWW-Authenticate"] = oauthProvider.getWwwAuthenticateHeader(req);
+      }
+      res.writeHead(401, headers);
       res.end("Unauthorized");
       return;
     }
@@ -325,5 +353,9 @@ if (STDIO_MODE) {
 
   server.listen(PORT, HOST, () => {
     console.log(`[host-repl-mcp] listening on http://${HOST}:${PORT}/mcp (Streamable HTTP)`);
+    if (oauthProvider.enabled) {
+      const origin = oauthProvider.configuredPublicUrl || `http://${HOST === "0.0.0.0" ? "127.0.0.1" : HOST}:${PORT}`;
+      console.log(`[host-repl-mcp] OAuth 2.1 enabled: ${origin}/.well-known/oauth-protected-resource`);
+    }
   });
 }
