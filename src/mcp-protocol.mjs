@@ -1,7 +1,7 @@
 import os from "node:os";
 
 const SERVER_INFO = {
-  name: "gemini-mac-host-repl-bridge",
+  name: "gemini-host-repl-bridge",
   version: "1.0.0",
 };
 
@@ -9,7 +9,7 @@ const TOOLS = [
   {
     name: "shell_exec",
     description:
-      "Execute an unsandboxed shell command directly on the host macOS machine (outside Gemini's App Sandbox). Pass session_id to persist working directory (cd) and env overrides across calls.",
+      "Execute an unsandboxed shell command directly on the host machine (outside Gemini's App Sandbox). Pass session_id to persist working directory (cd) and env overrides across calls.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,

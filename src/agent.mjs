@@ -76,19 +76,27 @@ export async function runAgentClient({
       body = { req_id, ok: false, error: err?.message || String(err) };
     }
 
-    try {
-      const headers = {
-        Authorization: `Bearer ${nodeToken}`,
-        "Content-Type": "application/json",
-      };
-      if (nodeId) headers["X-Node-Id"] = nodeId;
-      await fetch(`${baseUrl}/agent/result`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-      });
-    } catch (err) {
-      console.error(`[host-repl-agent] failed to post result for ${req_id}: ${err?.message || err}`);
+    const headers = {
+      Authorization: `Bearer ${nodeToken}`,
+      "Content-Type": "application/json",
+    };
+    if (nodeId) headers["X-Node-Id"] = nodeId;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const res = await fetch(`${baseUrl}/agent/result`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+        });
+        if (res.ok || res.status === 404 || res.status === 401) break;
+        throw new Error(`HTTP ${res.status}`);
+      } catch (err) {
+        if (attempt === 3) {
+          console.error(`[host-repl-agent] failed to post result for ${req_id}: ${err?.message || err}`);
+        } else {
+          await new Promise((r) => setTimeout(r, attempt * 300));
+        }
+      }
     }
   }
 
