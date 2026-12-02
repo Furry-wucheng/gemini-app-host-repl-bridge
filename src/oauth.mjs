@@ -170,7 +170,7 @@ export class OAuthProvider {
     const redirectUrisRaw = env.HOST_REPL_OAUTH_REDIRECT_URIS?.trim();
     const redirectUris = redirectUrisRaw
       ? redirectUrisRaw.split(",").map((s) => s.trim()).filter(Boolean)
-      : ["https://oauth-redirect.googleusercontent.com/r/gemini"];
+      : ["https://*.googleusercontent.com/*", "https://*.google.com/*", "http://localhost/*", "http://127.0.0.1/*"];
     this.clients.set(clientId, {
       client_id: clientId,
       client_secret: clientSecret,
@@ -416,6 +416,27 @@ export class OAuthProvider {
     sendJson(res, 201, response);
   }
 
+  _isAllowedRedirectUri(client, redirectUri) {
+    if (!isValidRedirectUri(redirectUri)) return false;
+    if (client.redirect_uris.includes(redirectUri)) return true;
+    try {
+      const target = new URL(redirectUri);
+      for (const pattern of client.redirect_uris) {
+        if (!pattern.includes("*")) continue;
+        if (pattern.startsWith("https://*.") && target.protocol === "https:") {
+          const suffix = pattern.slice("https://*.".length).split("/")[0].toLowerCase();
+          const host = target.hostname.toLowerCase();
+          if (host === suffix || host.endsWith("." + suffix)) return true;
+        }
+        if (pattern === "http://localhost/*" && target.protocol === "http:" && target.hostname === "localhost") return true;
+        if (pattern === "http://127.0.0.1/*" && target.protocol === "http:" && target.hostname === "127.0.0.1") return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
   _validateAuthorizeParams(params) {
     const responseType = params.response_type;
     const clientId = params.client_id;
@@ -430,7 +451,7 @@ export class OAuthProvider {
     if (!client) {
       return { fatalError: "Unknown client_id" };
     }
-    if (!redirectUri || !client.redirect_uris.includes(redirectUri)) {
+    if (!redirectUri || !this._isAllowedRedirectUri(client, redirectUri)) {
       return { fatalError: "Invalid or unregistered redirect_uri" };
     }
     if (responseType !== "code") {

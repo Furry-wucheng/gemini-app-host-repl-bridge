@@ -234,7 +234,7 @@ async function run() {
       code: 'const os = require("node:os"); await Promise.resolve(os.platform() + ":" + counter)',
     });
     assert.equal(jsAsync.isError, false);
-    assert.match(jsAsync.data.result, /darwin:42/);
+    assert.match(jsAsync.data.result, new RegExp(`${process.platform}:42`));
 
     const jsReset = await callTool("js_reset", { session_id: "r1" });
     assert.equal(jsReset.data.existed, true);
