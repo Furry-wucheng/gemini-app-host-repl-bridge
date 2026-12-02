@@ -2,9 +2,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
-const DEFAULT_SHELL = process.env.HOST_REPL_SHELL || process.env.SHELL || "/bin/zsh";
+const IS_WIN = process.platform === "win32";
+const DEFAULT_SHELL =
+  process.env.HOST_REPL_SHELL ||
+  (IS_WIN ? "powershell.exe" : process.env.SHELL || "/bin/zsh");
 const DEFAULT_CWD = process.env.HOST_REPL_DEFAULT_CWD || os.homedir();
 const DEFAULT_TIMEOUT_MS = Number(process.env.HOST_REPL_DEFAULT_TIMEOUT_MS || 30_000);
 const MAX_TIMEOUT_MS = Number(process.env.HOST_REPL_MAX_TIMEOUT_MS || 600_000);
@@ -19,24 +22,70 @@ function clamp(val, min, max, fallback) {
 
 function resolveCwd(requestedCwd, fallbackCwd) {
   const raw = requestedCwd || fallbackCwd || DEFAULT_CWD;
-  const expanded = raw.startsWith("~/") ? path.join(os.homedir(), raw.slice(2)) : raw === "~" ? os.homedir() : raw;
-  const resolved = path.isAbsolute(expanded) ? expanded : path.resolve(fallbackCwd || DEFAULT_CWD, expanded);
+  const expanded =
+    raw.startsWith("~/") || raw.startsWith("~\\")
+      ? path.join(os.homedir(), raw.slice(2))
+      : raw === "~"
+        ? os.homedir()
+        : raw;
+  const resolved = path.isAbsolute(expanded)
+    ? expanded
+    : path.resolve(fallbackCwd || DEFAULT_CWD, expanded);
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
     throw new Error(`Working directory does not exist or is not a directory: ${resolved}`);
   }
   return resolved;
 }
 
+function isPowerShell(shellPath) {
+  const base = path.basename(shellPath).toLowerCase();
+  return base === "powershell" || base === "powershell.exe" || base === "pwsh" || base === "pwsh.exe";
+}
+
+function isCmdExe(shellPath) {
+  const base = path.basename(shellPath).toLowerCase();
+  return base === "cmd" || base === "cmd.exe";
+}
+
 function buildShellArgs(shellPath, script, login) {
-  const base = path.basename(shellPath);
+  if (isPowerShell(shellPath)) {
+    return ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script];
+  }
+  if (isCmdExe(shellPath)) {
+    return ["/d", "/s", "/c", script];
+  }
+  const base = path.basename(shellPath).toLowerCase();
   if (login && (base === "zsh" || base === "bash")) {
     return ["-lc", script];
   }
   return ["-c", script];
 }
 
+function wrapCommandWithPwdCapture(shellPath, command, pwdFile) {
+  if (!pwdFile) return command;
+  if (isPowerShell(shellPath)) {
+    return `try {\n${command}\n} finally { try { [System.IO.File]::WriteAllText($env:__HOST_REPL_PWD_FILE, (Get-Location).Path) } catch {} }`;
+  }
+  if (isCmdExe(shellPath)) {
+    return `${command} & (set "__rc=!ERRORLEVEL!" & cd > "%__HOST_REPL_PWD_FILE%" 2>nul & exit /b !__rc!)`;
+  }
+  // POSIX shells: use EXIT trap to capture final $PWD without polluting stdout/stderr or altering exit code
+  return `trap 'printf "%s" "$PWD" > "$__HOST_REPL_PWD_FILE" 2>/dev/null || true' EXIT\n${command}`;
+}
+
 function killProcessGroup(pid, signal = "SIGTERM") {
   if (!pid) return;
+  if (IS_WIN) {
+    try {
+      spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      return;
+    } catch {
+      // fallback below
+    }
+  }
   try {
     process.kill(-pid, signal);
   } catch {
@@ -133,10 +182,7 @@ export class ShellRuntime {
       ? path.join(os.tmpdir(), `host-repl-pwd-${process.pid}-${crypto.randomBytes(6).toString("hex")}`)
       : null;
 
-    // Use EXIT trap to capture final $PWD without polluting stdout/stderr or altering exit code
-    const wrappedScript = pwdFile
-      ? `trap 'printf "%s" "$PWD" > "$__HOST_REPL_PWD_FILE" 2>/dev/null || true' EXIT\n${command}`
-      : command;
+    const wrappedScript = wrapCommandWithPwdCapture(shellPath, command, pwdFile);
 
     const mergedEnv = {
       ...process.env,
@@ -162,7 +208,8 @@ export class ShellRuntime {
       const child = spawn(shellPath, buildShellArgs(shellPath, wrappedScript, useLogin), {
         cwd: effectiveCwd,
         env: mergedEnv,
-        detached: true,
+        detached: !IS_WIN,
+        windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
       });
 
@@ -259,7 +306,8 @@ export class ShellRuntime {
     const child = spawn(shellPath, buildShellArgs(shellPath, command, useLogin), {
       cwd: effectiveCwd,
       env: mergedEnv,
-      detached: true,
+      detached: !IS_WIN,
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
 

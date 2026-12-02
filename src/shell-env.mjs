@@ -242,6 +242,16 @@ export async function loadUserShellEnv(options = {}) {
 }
 
 export async function hydrateProcessEnvFromUserShell(options = {}) {
+  if (process.platform === "win32" && !options.shell) {
+    return {
+      loaded: false,
+      skipped: true,
+      shell: process.env.HOST_REPL_SHELL || "powershell.exe",
+      duration_ms: 0,
+      var_count: 0,
+      error: null,
+    };
+  }
   const result = await loadUserShellEnv(options);
   if (result.loaded) {
     mergeShellEnvIntoProcessEnv(result.env, options.targetEnv || process.env);

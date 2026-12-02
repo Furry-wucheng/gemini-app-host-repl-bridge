@@ -94,6 +94,7 @@ function createBridgeClient(stateDir, port) {
 }
 
 async function run() {
+  const isWin = process.platform === "win32";
   const port = await getFreePort();
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-test-"));
   const zdotDir = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-zdotdir-"));
@@ -114,8 +115,7 @@ async function run() {
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env,
-      ZDOTDIR: zdotDir,
-      HOST_REPL_SHELL: "/bin/zsh",
+      ...(isWin ? {} : { ZDOTDIR: zdotDir, HOST_REPL_SHELL: "/bin/zsh" }),
       HOST_REPL_DIR: stateDir,
       HOST_REPL_PORT: String(port),
     },
@@ -176,27 +176,29 @@ async function run() {
     assert.equal(status.isError, false);
     assert.equal(status.data.ok, true);
     assert.equal(status.data.port, port);
-    assert.equal(status.data.shell_env.loaded, true);
-    assert.ok(status.data.shell_env.var_count > 0);
+    if (!isWin) {
+      assert.equal(status.data.shell_env.loaded, true);
+      assert.ok(status.data.shell_env.var_count > 0);
 
-    // 3b. Verify .zshrc env & PATH order inherited by both shell_exec (without rc banner noise) and js_eval
-    const rcShell = await callTool("shell_exec", {
-      command: 'printf "%s|%s" "$TEST_RC_INHERITED_VAR" "${PATH%%:*}"',
-    });
-    assert.equal(rcShell.isError, false);
-    assert.equal(rcShell.data.stdout, `from-zshrc-ok|${customBinDir}`);
+      // 3b. Verify .zshrc env & PATH order inherited by both shell_exec (without rc banner noise) and js_eval
+      const rcShell = await callTool("shell_exec", {
+        command: 'printf "%s|%s" "$TEST_RC_INHERITED_VAR" "${PATH%%:*}"',
+      });
+      assert.equal(rcShell.isError, false);
+      assert.equal(rcShell.data.stdout, `from-zshrc-ok|${customBinDir}`);
 
-    const rcJs = await callTool("js_eval", {
-      session_id: "rc-check",
-      code: "process.env.TEST_RC_INHERITED_VAR",
-    });
-    assert.equal(rcJs.isError, false);
-    assert.equal(rcJs.data.result, "'from-zshrc-ok'");
+      const rcJs = await callTool("js_eval", {
+        session_id: "rc-check",
+        code: "process.env.TEST_RC_INHERITED_VAR",
+      });
+      assert.equal(rcJs.isError, false);
+      assert.equal(rcJs.data.result, "'from-zshrc-ok'");
+    }
 
     // 4. shell_exec basic + stateful cwd persistence
     const tmpSub = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-cwd-"));
     const sh1 = await callTool("shell_exec", {
-      command: `cd "${tmpSub}" && pwd`,
+      command: isWin ? `Set-Location -LiteralPath "${tmpSub}"; (Get-Location).Path` : `cd "${tmpSub}" && pwd`,
       session_id: "s1",
       login: false,
     });
@@ -204,7 +206,7 @@ async function run() {
     assert.equal(fs.realpathSync(sh1.data.cwd), fs.realpathSync(tmpSub));
 
     const sh2 = await callTool("shell_exec", {
-      command: "pwd",
+      command: isWin ? "(Get-Location).Path" : "pwd",
       session_id: "s1",
       login: false,
     });
@@ -213,7 +215,7 @@ async function run() {
 
     // Non-zero exit code
     const shFail = await callTool("shell_exec", {
-      command: "echo fail-msg >&2; exit 7",
+      command: isWin ? "[Console]::Error.WriteLine('fail-msg'); exit 7" : "echo fail-msg >&2; exit 7",
       login: false,
     });
     assert.equal(shFail.isError, true);
@@ -227,7 +229,7 @@ async function run() {
 
     // 5. Background shell job lifecycle
     const bgStart = await callTool("shell_bg_start", {
-      command: "echo bg-started; sleep 30",
+      command: isWin ? "Write-Output 'bg-started'; Start-Sleep -Seconds 30" : "echo bg-started; sleep 30",
       login: false,
     });
     assert.equal(bgStart.isError, false);
@@ -262,7 +264,7 @@ async function run() {
       code: 'const os = require("node:os"); await Promise.resolve(os.platform() + ":" + counter)',
     });
     assert.equal(jsAsync.isError, false);
-    assert.match(jsAsync.data.result, /darwin:42/);
+    assert.match(jsAsync.data.result, new RegExp(`${process.platform}:42`));
 
     const jsReset = await callTool("js_reset", { session_id: "r1" });
     assert.equal(jsReset.data.existed, true);
