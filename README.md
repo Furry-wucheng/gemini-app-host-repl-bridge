@@ -24,6 +24,7 @@ Run `npm test` in a regular terminal to execute the full HTTP + bridge integrati
 
 - Default port: `18766` (override with `HOST_REPL_PORT`)
 - State dir: `~/.local/share/host-repl-mcp` (override with `HOST_REPL_DIR`)
+- Interactive shell env inheritance: enabled by default at server startup (captures exported env and `PATH` from your interactive login shell once, e.g. `~/.zshrc`, for both `shell_exec` and `js_eval`; disable with `HOST_REPL_INHERIT_SHELL_ENV=0`, tune timeout with `HOST_REPL_SHELL_ENV_TIMEOUT_MS`)
 - Audit log: `~/.local/share/host-repl-mcp/audit.jsonl` (disable with `HOST_REPL_AUDIT=0`)
 - Direct stdio mode: `node src/server.mjs --stdio`
 - Uninstall: `bash scripts/uninstall.sh`

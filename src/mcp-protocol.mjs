@@ -46,7 +46,7 @@ const TOOLS = [
         },
         login: {
           type: "boolean",
-          description: "Whether to run as a login shell (-lc) to load PATH and shell profiles (default true).",
+          description: "Whether to run as a login shell (-lc). Defaults to false when the interactive shell environment snapshot was loaded at startup (preserving rc PATH order), or true otherwise.",
         },
         max_output_bytes: {
           type: "integer",
@@ -111,7 +111,7 @@ const TOOLS = [
         },
         login: {
           type: "boolean",
-          description: "Run as login shell (default true).",
+          description: "Run as login shell (-lc). Defaults to false when startup shell environment snapshot is loaded, or true otherwise.",
         },
       },
       required: ["command"],
@@ -257,12 +257,14 @@ function summarizeForAudit(name, args) {
 }
 
 export class McpRouter {
-  constructor({ shellRuntime, jsRepl, auditLogger, startedAt = Date.now(), port = null }) {
+  constructor({ shellRuntime, jsRepl, auditLogger, startedAt = Date.now(), port = null, shellEnvReady = null, getShellEnvStatus = null }) {
     this.shellRuntime = shellRuntime;
     this.jsRepl = jsRepl;
     this.auditLogger = auditLogger;
     this.startedAt = startedAt;
     this.port = port;
+    this.shellEnvReady = shellEnvReady;
+    this.getShellEnvStatus = getShellEnvStatus;
   }
 
   async handleMessage(msg) {
@@ -336,6 +338,9 @@ export class McpRouter {
 
   async callTool(name, args) {
     const startedAt = Date.now();
+    if (this.shellEnvReady) {
+      await this.shellEnvReady;
+    }
     try {
       let payload;
       let isError = false;
@@ -384,6 +389,7 @@ export class McpRouter {
             pid: process.pid,
             port: this.port,
             uptime_ms: Date.now() - this.startedAt,
+            shell_env: this.getShellEnvStatus ? this.getShellEnvStatus() : null,
             shell: this.shellRuntime.getStats(),
             js_repl: this.jsRepl.getStats(),
           };
