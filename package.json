@@ -1,0 +1,28 @@
+{
+  "name": "gemini-mac-host-repl-bridge",
+  "version": "1.0.0",
+  "description": "Zero-dependency loopback HTTP-to-stdio MCP bridge giving Gemini for Mac unsandboxed macOS shell and persistent Node.js REPL capabilities.",
+  "type": "module",
+  "license": "MIT",
+  "os": [
+    "darwin"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "stdio": "node src/server.mjs --stdio",
+    "test": "node test/self-test.mjs"
+  },
+  "keywords": [
+    "gemini",
+    "macos",
+    "mcp",
+    "shell",
+    "repl",
+    "nodejs",
+    "sandbox",
+    "bridge"
+  ]
+}
