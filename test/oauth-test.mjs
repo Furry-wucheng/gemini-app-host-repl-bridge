@@ -366,6 +366,56 @@ async function run() {
     assert.match(auditText, /"event":"oauth_token_refreshed"/);
     assert.match(auditText, /"event":"oauth_token_revoked"/);
 
+    // 14. Verify OAuth authorize CSP has NO form-action and Fleet Dashboard UI works with OAuth password
+    const authCsp = authGet.headers.get("content-security-policy") || "";
+    assert.equal(authCsp, "default-src 'none'; style-src 'unsafe-inline'");
+    assert.ok(!authCsp.includes("form-action"), "CSP must not include form-action");
+
+    const uiRootUnauth = await fetch(`${baseUrl}/`, { redirect: "manual" });
+    assert.equal(uiRootUnauth.status, 302);
+    assert.equal(uiRootUnauth.headers.get("location"), "/login");
+
+    const uiLoginPage = await fetch(`${baseUrl}/login`);
+    assert.equal(uiLoginPage.status, 200);
+    const uiLoginHtml = await uiLoginPage.text();
+    assert.match(uiLoginHtml, /--bg-app:\s*#090b10/);
+
+    const uiApiUnauth = await fetch(`${baseUrl}/api/fleet`);
+    assert.equal(uiApiUnauth.status, 401);
+
+    const uiBadLogin = await fetch(`${baseUrl}/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      redirect: "manual",
+      body: new URLSearchParams({ password: "wrong-password" }),
+    });
+    assert.equal(uiBadLogin.status, 403);
+
+    const uiGoodLogin = await fetch(`${baseUrl}/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      redirect: "manual",
+      body: new URLSearchParams({ password: approvalPassword }),
+    });
+    assert.equal(uiGoodLogin.status, 302);
+    const setCookie = uiGoodLogin.headers.get("set-cookie") || "";
+    assert.match(setCookie, /host_repl_ui_session=/);
+    assert.match(setCookie, /HttpOnly/i);
+    const cookieHeader = setCookie.split(";")[0];
+
+    const uiDashRes = await fetch(`${baseUrl}/`, { headers: { Cookie: cookieHeader } });
+    assert.equal(uiDashRes.status, 200);
+    const uiDashHtml = await uiDashRes.text();
+    assert.match(uiDashHtml, /Host REPL Fleet/);
+
+    const uiFleetRes = await fetch(`${baseUrl}/api/fleet`, { headers: { Cookie: cookieHeader } });
+    assert.equal(uiFleetRes.status, 200);
+    const uiFleet = await uiFleetRes.json();
+    assert.equal(uiFleet.ok, true);
+    assert.equal(uiFleet.hub.oauth.enabled, true);
+    assert.ok(Array.isArray(uiFleet.nodes) && uiFleet.nodes.length >= 1);
+    assert.ok(Array.isArray(uiFleet.audit) && uiFleet.audit.length >= 1);
+
     console.log("ALL OAUTH 2.1 TESTS PASSED!");
   } finally {
     serverProc.kill("SIGTERM");
