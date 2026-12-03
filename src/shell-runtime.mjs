@@ -47,9 +47,17 @@ function isCmdExe(shellPath) {
   return base === "cmd" || base === "cmd.exe";
 }
 
+const PS_UTF8_PREAMBLE =
+  "$__utf8 = [System.Text.UTF8Encoding]::new($false); " +
+  "[Console]::InputEncoding = $__utf8; " +
+  "[Console]::OutputEncoding = $__utf8; " +
+  "$OutputEncoding = $__utf8; " +
+  "$PSDefaultParameterValues['*:Encoding'] = 'utf8';\n";
+
 function buildShellArgs(shellPath, script, login) {
   if (isPowerShell(shellPath)) {
-    return ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script];
+    const encoded = Buffer.from(PS_UTF8_PREAMBLE + script, "utf16le").toString("base64");
+    return ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded];
   }
   if (isCmdExe(shellPath)) {
     return ["/d", "/s", "/c", script];

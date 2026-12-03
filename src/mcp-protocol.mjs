@@ -9,7 +9,7 @@ const TOOLS = [
   {
     name: "shell_exec",
     description:
-      "Execute an unsandboxed shell command directly on the host machine (outside Gemini's App Sandbox). Args: { command (required), cwd?, env?, session_id?, timeout_ms?, shell?, login?, max_output_bytes? }. Prefer passing cwd (or session_id to persist cwd/env across calls) instead of prefixing commands with cd.",
+      "Execute an unsandboxed shell command directly on the host machine (outside Gemini's App Sandbox). Args: { command (required), cwd?, env?, session_id?, timeout_ms?, shell?, login?, max_output_bytes? }. Prefer passing cwd (or session_id to persist cwd/env across calls) instead of prefixing commands with cd. On Windows PowerShell nodes, UTF-8 I/O is enforced automatically, but for writing multi-line or non-ASCII (e.g. CJK) files reliably without BOM/escaping issues, prefer js_eval with fs.writeFileSync(..., 'utf8').",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
