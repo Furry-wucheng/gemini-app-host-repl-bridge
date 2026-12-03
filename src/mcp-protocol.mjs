@@ -9,7 +9,7 @@ const TOOLS = [
   {
     name: "shell_exec",
     description:
-      "Execute an unsandboxed shell command directly on the host macOS machine (outside Gemini's App Sandbox). Pass session_id to persist working directory (cd) and env overrides across calls.",
+      "Execute an unsandboxed shell command directly on the host macOS machine (outside Gemini's App Sandbox). Args: { command (required), cwd?, env?, session_id?, timeout_ms?, shell?, login?, max_output_bytes? }. Prefer passing cwd (or session_id to persist cwd/env across calls) instead of prefixing commands with cd.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -58,7 +58,7 @@ const TOOLS = [
   },
   {
     name: "shell_session_reset",
-    description: "Reset a stateful shell session's saved working directory and environment variables (pass '*' to clear all sessions).",
+    description: "Reset a stateful shell session's saved working directory and environment variables. Args: { session_id? } (default 'default'; pass '*' to clear all sessions).",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -78,7 +78,7 @@ const TOOLS = [
   {
     name: "shell_bg_start",
     description:
-      "Start a long-running unsandboxed background shell process (e.g. dev server, watch build) and return its job_id and pid.",
+      "Start a long-running unsandboxed background shell process (e.g. dev server, watch build, slow verify/test) and return its job_id and pid. Args: { command (required), cwd?, env?, session_id?, shell?, login? }.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -119,7 +119,7 @@ const TOOLS = [
   },
   {
     name: "shell_bg_status",
-    description: "Inspect status and recent stdout/stderr of a background shell job, or list all tracked background jobs when job_id is omitted.",
+    description: "Inspect status and recent stdout/stderr of a background shell job, or list all tracked jobs when job_id is omitted. Args: { job_id?, tail_bytes? }.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -142,7 +142,7 @@ const TOOLS = [
   },
   {
     name: "shell_bg_kill",
-    description: "Terminate a background shell job and its process group.",
+    description: "Terminate a background shell job and its process group. Args: { job_id (required), signal? }.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -168,7 +168,7 @@ const TOOLS = [
   {
     name: "js_eval",
     description:
-      "Evaluate JavaScript in a persistent unsandboxed Node.js REPL session (vm.Context) with full Node built-ins (require, dynamic import, fetch, fs, child_process), top-level await, and console capture. To persist values across top-level await calls, assign to globalThis.x or bare x = ...; last result is stored in $_.",
+      "Evaluate JavaScript in a persistent unsandboxed Node.js REPL session (vm.Context) with full Node built-ins (require, dynamic import, fetch, fs, child_process), top-level await, and console capture. Args: { code (required), session_id?, cwd?, timeout_ms?, max_output_bytes? }. Prefer js_eval over shell_exec + python/sed/heredoc for reading/parsing JSON and multi-file edits (define reusable globalThis helpers like edit(file, from, to) once and reuse across calls with zero shell-escaping overhead). cwd sets process.cwd(), __dirname, and relative require() for the session; persist values via globalThis.x or bare x = ...; last result is in $_.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -188,7 +188,7 @@ const TOOLS = [
         },
         cwd: {
           type: "string",
-          description: "Optional base directory for relative require() calls and __dirname.",
+          description: "Optional working directory (supports ~). Sets process.cwd(), __dirname, and relative require() for the session.",
         },
         timeout_ms: {
           type: "integer",
@@ -204,7 +204,7 @@ const TOOLS = [
   },
   {
     name: "js_reset",
-    description: "Clear and recreate a persistent JS REPL session context (pass '*' to clear all JS sessions).",
+    description: "Clear and recreate a persistent JS REPL session context. Args: { session_id? } (default 'default'; pass '*' to clear all JS sessions).",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,

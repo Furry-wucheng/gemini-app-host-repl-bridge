@@ -273,6 +273,33 @@ async function run() {
     });
     assert.equal(jsAfterReset.data.result, "'undefined'");
 
+    // 6b. JS REPL cwd applies to process.cwd() and relative fs paths without concurrent races
+    const cwdDirA = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-cwd-a-"));
+    const cwdDirB = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-cwd-b-"));
+    fs.writeFileSync(path.join(cwdDirA, "marker.txt"), "from-a", "utf8");
+    fs.writeFileSync(path.join(cwdDirB, "marker.txt"), "from-b", "utf8");
+    try {
+      const [jsCwdA, jsCwdB] = await Promise.all([
+        callTool("js_eval", {
+          session_id: "cwd-a",
+          cwd: cwdDirA,
+          code: 'await new Promise((r) => setTimeout(r, 40)); const f = require("node:fs"); f.readFileSync("marker.txt", "utf8") + "|" + process.cwd()',
+        }),
+        callTool("js_eval", {
+          session_id: "cwd-b",
+          cwd: cwdDirB,
+          code: 'const f = require("node:fs"); f.readFileSync("marker.txt", "utf8") + "|" + process.cwd()',
+        }),
+      ]);
+      assert.equal(jsCwdA.isError, false);
+      assert.equal(jsCwdB.isError, false);
+      assert.ok(jsCwdA.data.result.includes("from-a|" + fs.realpathSync(cwdDirA)));
+      assert.ok(jsCwdB.data.result.includes("from-b|" + fs.realpathSync(cwdDirB)));
+    } finally {
+      fs.rmSync(cwdDirA, { recursive: true, force: true });
+      fs.rmSync(cwdDirB, { recursive: true, force: true });
+    }
+
     // 7. Verify audit log was written
     const auditLog = fs.readFileSync(path.join(stateDir, "audit.jsonl"), "utf8");
     assert.ok(auditLog.includes('"tool":"shell_exec"'));

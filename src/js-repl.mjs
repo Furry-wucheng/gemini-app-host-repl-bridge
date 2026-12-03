@@ -82,14 +82,23 @@ function compileScript(code, filename) {
   }
 }
 
+function resolveCwd(cwd) {
+  if (!cwd) return null;
+  const expanded = cwd === "~" ? os.homedir() : cwd.startsWith("~/") ? path.join(os.homedir(), cwd.slice(2)) : cwd;
+  const resolved = path.resolve(expanded);
+  return fs.existsSync(resolved) ? resolved : null;
+}
+
 export class JsReplRuntime {
   constructor() {
     // sessionId -> { id, context, cwd, createdAt, updatedAt, evalCount, activeLogs }
     this.sessions = new Map();
+    // Serialize evals so process.chdir(session.cwd) is race-free across concurrent calls.
+    this._evalQueue = Promise.resolve();
   }
 
   createSession(sessionId, cwd) {
-    const effectiveCwd = cwd && fs.existsSync(cwd) ? path.resolve(cwd) : DEFAULT_CWD;
+    const effectiveCwd = resolveCwd(cwd) || DEFAULT_CWD;
     const session = {
       id: sessionId,
       cwd: effectiveCwd,
@@ -174,14 +183,20 @@ export class JsReplRuntime {
     let session = this.sessions.get(sessionId);
     if (!session) {
       session = this.createSession(sessionId, cwd);
-    } else if (cwd && fs.existsSync(cwd)) {
-      const resolved = path.resolve(cwd);
-      session.cwd = resolved;
-      session.context.require = module.createRequire(path.join(resolved, "__host_repl__.cjs"));
-      session.context.__dirname = resolved;
-      session.context.__filename = path.join(resolved, "__host_repl__.cjs");
+    } else {
+      const resolved = resolveCwd(cwd);
+      if (resolved) {
+        this._setSessionCwd(session, resolved);
+      }
     }
     return session;
+  }
+
+  _setSessionCwd(session, resolved) {
+    session.cwd = resolved;
+    session.context.require = module.createRequire(path.join(resolved, "__host_repl__.cjs"));
+    session.context.__dirname = resolved;
+    session.context.__filename = path.join(resolved, "__host_repl__.cjs");
   }
 
   reset({ session_id = "default" } = {}) {
@@ -194,7 +209,14 @@ export class JsReplRuntime {
     return { session_id, existed };
   }
 
-  async eval({ code, session_id = "default", cwd, timeout_ms, max_output_bytes }) {
+  eval(params) {
+    const run = () => this._evalSerialized(params);
+    const next = this._evalQueue.then(run, run);
+    this._evalQueue = next.then(() => {}, () => {});
+    return next;
+  }
+
+  async _evalSerialized({ code, session_id = "default", cwd, timeout_ms, max_output_bytes }) {
     if (typeof code !== "string" || !code.trim()) {
       throw new Error("Parameter 'code' must be a non-empty string.");
     }
@@ -215,7 +237,13 @@ export class JsReplRuntime {
     let errorText = null;
     let timedOut = false;
 
+    const prevCwd = process.cwd();
+    let chdirApplied = false;
     try {
+      if (session.cwd && fs.existsSync(session.cwd)) {
+        process.chdir(session.cwd);
+        chdirApplied = true;
+      }
       const { script } = compileScript(code, filename);
       let rawResult = script.runInContext(session.context, {
         timeout: timeoutMs,
@@ -247,6 +275,21 @@ export class JsReplRuntime {
       }
       errorText = err && err.stack ? err.stack : String(err);
     } finally {
+      if (chdirApplied) {
+        try {
+          const afterCwd = process.cwd();
+          if (afterCwd && afterCwd !== session.cwd && fs.existsSync(afterCwd)) {
+            this._setSessionCwd(session, afterCwd);
+          }
+        } catch {
+          // ignore if cwd became unavailable
+        }
+        try {
+          process.chdir(prevCwd);
+        } catch {
+          // ignore restore failure
+        }
+      }
       session.activeLogs = null;
     }
 
