@@ -488,6 +488,73 @@ export class OAuthProvider {
     res.end();
   }
 
+  _renderErrorPage(title, message) {
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(title)} · Host REPL</title>
+<style>
+  :root {
+    --bg-app: #090b10;
+    --bg-surface: #11141d;
+    --bg-elevated: #171b26;
+    --border-subtle: rgba(255,255,255,0.08);
+    --text-primary: #f3f4f6;
+    --text-secondary: #9ca3af;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(circle at 50% 0%, rgba(239,68,68,0.08), transparent 48%), var(--bg-app);
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    margin: 0;
+    padding: 20px;
+  }
+  .card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 14px;
+    padding: 28px;
+    max-width: 440px;
+    width: 100%;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.55);
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #fca5a5;
+    background: rgba(239,68,68,0.12);
+    border: 1px solid rgba(239,68,68,0.28);
+    padding: 4px 10px;
+    border-radius: 999px;
+    margin-bottom: 14px;
+  }
+  h1 { margin: 0 0 10px; font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
+  p { margin: 0; font-size: 14px; line-height: 1.55; color: var(--text-secondary); }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">OAuth Error</div>
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeHtml(message)}</p>
+  </div>
+</body>
+</html>`;
+  }
+
   _renderAuthorizePage({ csrf, clientName, redirectUri, scope, params, errorMsg = "" }) {
     const hiddenFields = [
       ["csrf", csrf],
@@ -504,50 +571,291 @@ export class OAuthProvider {
       .join("\n");
 
     const errorHtml = errorMsg
-      ? `<div class="err">${escapeHtml(errorMsg)}</div>`
+      ? `<div class="err" role="alert">${escapeHtml(errorMsg)}</div>`
       : "";
+
+    const scopes = String(scope || "mcp:tools")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((s) => `<span class="chip">${escapeHtml(s)}</span>`)
+      .join("");
 
     return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Authorize Host REPL MCP</title>
+<title>Authorize Access · Host REPL MCP</title>
 <style>
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0f172a; color: #e2e8f0; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 16px; }
-  .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 24px; max-width: 440px; width: 100%; box-shadow: 0 12px 32px rgba(0,0,0,.4); }
-  h1 { margin: 0 0 8px; font-size: 20px; }
-  .warn { background: rgba(239,68,68,.15); border: 1px solid rgba(239,68,68,.4); color: #fca5a5; padding: 12px; border-radius: 8px; font-size: 13px; margin: 14px 0; }
-  .meta { font-size: 13px; color: #94a3b8; margin: 12px 0; word-break: break-all; }
-  .meta strong { color: #f8fafc; }
-  label { display: block; font-size: 13px; margin: 14px 0 6px; }
-  input[type=password] { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-size: 14px; }
-  .err { color: #fca5a5; font-size: 13px; margin-top: 10px; }
-  .actions { display: flex; gap: 10px; margin-top: 18px; }
-  button { flex: 1; padding: 10px 14px; border-radius: 8px; border: 0; font-size: 14px; font-weight: 600; cursor: pointer; }
-  .approve { background: #2563eb; color: #fff; }
-  .deny { background: #334155; color: #e2e8f0; }
+  :root {
+    --bg-app: #090b10;
+    --bg-surface: #11141d;
+    --bg-elevated: #171b26;
+    --border-subtle: rgba(255,255,255,0.08);
+    --border-strong: rgba(255,255,255,0.14);
+    --accent: #6366f1;
+    --accent-hover: #818cf8;
+    --text-primary: #f3f4f6;
+    --text-secondary: #9ca3af;
+    --text-muted: #6b7280;
+    --warning: #f59e0b;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    background:
+      radial-gradient(circle at 50% -10%, rgba(99,102,241,0.16), transparent 52%),
+      var(--bg-app);
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    margin: 0;
+    padding: 20px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 14px;
+    padding: 28px;
+    max-width: 464px;
+    width: 100%;
+    box-shadow: 0 24px 64px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.02) inset;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 20px;
+  }
+  .brand-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .logo {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, rgba(99,102,241,0.28), rgba(99,102,241,0.08));
+    border: 1px solid rgba(99,102,241,0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #a5b4fc;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .brand-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    letter-spacing: -0.01em;
+  }
+  .brand-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .proto-pill {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: #a5b4fc;
+    background: rgba(99,102,241,0.12);
+    border: 1px solid rgba(99,102,241,0.28);
+    padding: 3px 9px;
+    border-radius: 999px;
+  }
+  h1 {
+    margin: 0 0 6px;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    color: var(--text-primary);
+  }
+  .subtitle {
+    margin: 0 0 18px;
+    font-size: 13px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+  .meta {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    padding: 4px 14px;
+    margin-bottom: 16px;
+  }
+  .meta-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .meta-row:last-child { border-bottom: 0; }
+  .meta-label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+  }
+  .meta-val {
+    font-size: 13px;
+    color: var(--text-primary);
+    word-break: break-all;
+  }
+  .meta-val.mono {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 12px;
+    color: #d1d5db;
+  }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+  .chip {
+    display: inline-block;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px;
+    color: #c7d2fe;
+    background: rgba(99,102,241,0.14);
+    border: 1px solid rgba(99,102,241,0.3);
+    padding: 2px 8px;
+    border-radius: 6px;
+  }
+  .warn {
+    background: linear-gradient(135deg, rgba(245,158,11,0.12), rgba(239,68,68,0.12));
+    border: 1px solid rgba(239,68,68,0.38);
+    border-left: 3px solid var(--warning);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 18px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: #fde68a;
+  }
+  .warn-title {
+    display: block;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #fca5a5;
+    margin-bottom: 4px;
+  }
+  .err {
+    background: rgba(239,68,68,0.12);
+    border: 1px solid rgba(239,68,68,0.35);
+    color: #fca5a5;
+    padding: 10px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    margin-bottom: 14px;
+  }
+  label {
+    display: block;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    margin: 0 0 6px;
+  }
+  input[type=password] {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-app);
+    color: var(--text-primary);
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  input[type=password]:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(99,102,241,0.22);
+  }
+  .actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 18px;
+  }
+  button {
+    flex: 1;
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+  }
+  .deny {
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-subtle);
+  }
+  .deny:hover {
+    background: #1f2433;
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+  .approve {
+    background: var(--accent);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .approve:hover {
+    background: var(--accent-hover);
+  }
 </style>
 </head>
 <body>
   <div class="card">
-    <h1>Authorize MCP Access</h1>
+    <div class="brand">
+      <div class="brand-left">
+        <div class="logo">&gt;_</div>
+        <div>
+          <div class="brand-title">Host REPL Bridge</div>
+          <div class="brand-sub">Fleet Access Consent</div>
+        </div>
+      </div>
+      <span class="proto-pill">OAuth 2.1 · PKCE</span>
+    </div>
+
+    <h1>Authorize MCP Client</h1>
+    <p class="subtitle">Review the requesting client and enter your approval password to grant access.</p>
+
     <div class="meta">
-      <div><strong>Client:</strong> ${escapeHtml(clientName)}</div>
-      <div><strong>Redirect URI:</strong> ${escapeHtml(redirectUri)}</div>
-      <div><strong>Scope:</strong> ${escapeHtml(scope)}</div>
+      <div class="meta-row">
+        <span class="meta-label">Client</span>
+        <span class="meta-val">${escapeHtml(clientName)}</span>
+      </div>
+      <div class="meta-row">
+        <span class="meta-label">Redirect URI</span>
+        <span class="meta-val mono">${escapeHtml(redirectUri)}</span>
+      </div>
+      <div class="meta-row">
+        <span class="meta-label">Requested Scope</span>
+        <div class="chips">${scopes}</div>
+      </div>
     </div>
+
     <div class="warn">
-      <strong>High-privilege access:</strong> Approving grants this client unsandboxed host shell execution and Node.js REPL access on this machine.
+      <span class="warn-title">High-Privilege Access Warning</span>
+      Approving grants this client unsandboxed host shell execution and persistent Node.js REPL access across configured fleet nodes.
     </div>
+
     ${errorHtml}
+
     <form method="POST" action="/oauth/authorize">
       ${hiddenFields}
       <label for="password">Approval Password</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+      <input id="password" name="password" type="password" placeholder="Enter approval password" autocomplete="current-password" required autofocus>
       <div class="actions">
         <button class="deny" type="submit" name="decision" value="deny" formnovalidate>Deny</button>
-        <button class="approve" type="submit" name="decision" value="approve">Approve</button>
+        <button class="approve" type="submit" name="decision" value="approve">Approve Access</button>
       </div>
     </form>
   </div>
@@ -560,7 +868,7 @@ export class OAuthProvider {
     const params = Object.fromEntries(url.searchParams.entries());
     const checked = this._validateAuthorizeParams(params);
     if (checked.fatalError) {
-      sendHtml(res, 400, `<h1>Invalid Authorization Request</h1><p>${escapeHtml(checked.fatalError)}</p>`);
+      sendHtml(res, 400, this._renderErrorPage("Invalid Authorization Request", checked.fatalError));
       return;
     }
     if (checked.redirectError) {
@@ -587,13 +895,13 @@ export class OAuthProvider {
       const raw = await readRequestBody(req);
       params = parseFormOrJson(req, raw);
     } catch (err) {
-      sendHtml(res, err.statusCode || 400, "<h1>Invalid Request Body</h1>");
+      sendHtml(res, err.statusCode || 400, this._renderErrorPage("Invalid Request Body", "The authorization form submission could not be parsed."));
       return;
     }
 
     const checked = this._validateAuthorizeParams(params);
     if (checked.fatalError) {
-      sendHtml(res, 400, `<h1>Invalid Authorization Request</h1><p>${escapeHtml(checked.fatalError)}</p>`);
+      sendHtml(res, 400, this._renderErrorPage("Invalid Authorization Request", checked.fatalError));
       return;
     }
     if (checked.redirectError) {
@@ -603,7 +911,7 @@ export class OAuthProvider {
 
     const csrfEntry = this.csrfTokens.get(params.csrf);
     if (!csrfEntry || csrfEntry.expiresAt <= Date.now()) {
-      sendHtml(res, 403, "<h1>Expired or invalid authorization form</h1><p>Please restart the OAuth flow.</p>");
+      sendHtml(res, 403, this._renderErrorPage("Authorization Form Expired", "The CSRF token is invalid or has expired. Please restart the OAuth flow from your client."));
       return;
     }
     this.csrfTokens.delete(params.csrf);

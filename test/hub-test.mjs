@@ -253,6 +253,30 @@ async function run() {
     assert.equal(afterReconnect.isError, false);
     assert.equal(afterReconnect.data.ok, true);
 
+    // 9. Fleet Dashboard UI enabled in Hub mode (static token fallback) & disabled on plain loopback httpNode
+    const plainUiRes = await fetch(`http://127.0.0.1:${httpNodePort}/login`);
+    assert.equal(plainUiRes.status, 404);
+
+    const hubLoginRes = await fetch(`http://127.0.0.1:${hubPort}/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      redirect: "manual",
+      body: new URLSearchParams({ password: hubToken }),
+    });
+    assert.equal(hubLoginRes.status, 302);
+    const hubCookie = (hubLoginRes.headers.get("set-cookie") || "").split(";")[0];
+    assert.match(hubCookie, /host_repl_ui_session=/);
+
+    const fleetApiRes = await fetch(`http://127.0.0.1:${hubPort}/api/fleet`, {
+      headers: { Cookie: hubCookie },
+    });
+    assert.equal(fleetApiRes.status, 200);
+    const fleetData = await fleetApiRes.json();
+    assert.equal(fleetData.ok, true);
+    assert.equal(fleetData.hub.enabled, true);
+    assert.equal(fleetData.nodes.length, 4);
+    assert.ok(fleetData.audit.length >= 1);
+
     console.log("ALL MULTI-NODE HUB TESTS PASSED!");
   } finally {
     if (agentProc) agentProc.kill("SIGTERM");

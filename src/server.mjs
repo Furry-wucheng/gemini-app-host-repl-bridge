@@ -13,6 +13,7 @@ import { NodeRegistry } from "./node-registry.mjs";
 import { OAuthProvider } from "./oauth.mjs";
 import { hydrateProcessEnvFromUserShell } from "./shell-env.mjs";
 import { ShellRuntime } from "./shell-runtime.mjs";
+import { FleetDashboardUI } from "./ui.mjs";
 
 const HOST = process.env.HOST_REPL_HOST || "127.0.0.1";
 const PORT = Number(process.env.HOST_REPL_PORT || 18766);
@@ -116,10 +117,12 @@ if (AGENT_MODE) {
     defaultOrigin: `http://${HOST === "0.0.0.0" ? "127.0.0.1" : HOST}:${PORT}`,
   });
 
+  let staticTokenRaw = null;
   let expectedStaticAuthBuf = null;
   if (fs.existsSync(TOKEN_PATH)) {
     const token = fs.readFileSync(TOKEN_PATH, "utf8").trim();
     if (token) {
+      staticTokenRaw = token;
       expectedStaticAuthBuf = Buffer.from(`Bearer ${token}`, "utf8");
     }
   }
@@ -145,6 +148,21 @@ if (AGENT_MODE) {
   function isAuthorized(req) {
     return isStaticTokenAuthorized(req) || oauthProvider.validateAccessToken(req);
   }
+
+  const fleetUi = new FleetDashboardUI({
+    oauthProvider,
+    nodeRegistry,
+    auditLogger,
+    staticToken: staticTokenRaw,
+    startedAt,
+    isAuthorized,
+    getStats: () => ({
+      activeSessions: sessions.size,
+      activeSseStreams: allSseClients.size,
+      shell: shellRuntime.getStats(),
+      jsRepl: jsRepl.getStats(),
+    }),
+  });
 
   function setCorsHeaders(res) {
     res.setHeader("Access-Control-Allow-Origin", "*");
@@ -359,6 +377,10 @@ if (AGENT_MODE) {
       return;
     }
 
+    if (await fleetUi.handleRequest(req, res, url)) {
+      return;
+    }
+
     if (pathname !== "/mcp") {
       res.writeHead(404, { "Content-Type": "text/plain" });
       res.end("Not Found");
@@ -415,6 +437,10 @@ if (AGENT_MODE) {
     if (nodeRegistry?.enabled) {
       const s = nodeRegistry.getSummary();
       console.log(`[host-repl-mcp] Hub mode enabled: ${s.total_nodes} configured node(s), default='${s.default_node}'`);
+    }
+    if (fleetUi.enabled) {
+      const origin = oauthProvider.configuredPublicUrl || `http://${HOST === "0.0.0.0" ? "127.0.0.1" : HOST}:${PORT}`;
+      console.log(`[host-repl-mcp] Fleet Dashboard UI enabled: ${origin}/`);
     }
   });
 }
