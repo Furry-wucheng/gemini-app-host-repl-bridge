@@ -1455,7 +1455,7 @@ export class FleetDashboardUI {
       const name = e.tool || e.event || "event";
       const dotCls = e.ok === false ? "err" : (e.ok === true ? "ok" : "evt");
       const detail = extractAuditDetail(e);
-      const isLong = detail.length > 120 || detail.includes("\n");
+      const isLong = detail.length > 120 || detail.includes("\\n");
       const expanded = state.expandedAudit.has(key);
       const dur = typeof e.duration_ms === "number" ? e.duration_ms + "ms" : "";
 
