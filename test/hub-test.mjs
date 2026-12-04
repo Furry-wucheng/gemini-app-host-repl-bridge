@@ -1,3 +1,4 @@
+import vm from "node:vm";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
@@ -266,6 +267,15 @@ async function run() {
     assert.equal(hubLoginRes.status, 302);
     const hubCookie = (hubLoginRes.headers.get("set-cookie") || "").split(";")[0];
     assert.match(hubCookie, /host_repl_ui_session=/);
+
+    const hubDashRes = await fetch(`http://127.0.0.1:${hubPort}/`, {
+      headers: { Cookie: hubCookie },
+    });
+    assert.equal(hubDashRes.status, 200);
+    const hubDashHtml = await hubDashRes.text();
+    const scriptMatch = hubDashHtml.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch, "Dashboard HTML should contain an inline <script> block");
+    new vm.Script(scriptMatch[1], { filename: "dashboard-inline.js" });
 
     const fleetApiRes = await fetch(`http://127.0.0.1:${hubPort}/api/fleet`, {
       headers: { Cookie: hubCookie },
