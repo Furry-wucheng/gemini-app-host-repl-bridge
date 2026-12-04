@@ -5,9 +5,26 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 
 const IS_WIN = process.platform === "win32";
+
+function detectDefaultWindowsShell() {
+  try {
+    const res = spawnSync("pwsh.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"], {
+      stdio: "ignore",
+      windowsHide: true,
+      timeout: 5000,
+    });
+    if (!res.error && res.status === 0) {
+      return "pwsh.exe";
+    }
+  } catch {
+    // Fall back to Windows PowerShell 5.1
+  }
+  return "powershell.exe";
+}
+
 const DEFAULT_SHELL =
   process.env.HOST_REPL_SHELL ||
-  (IS_WIN ? "powershell.exe" : process.env.SHELL || "/bin/zsh");
+  (IS_WIN ? detectDefaultWindowsShell() : process.env.SHELL || "/bin/zsh");
 const DEFAULT_CWD = process.env.HOST_REPL_DEFAULT_CWD || os.homedir();
 const DEFAULT_TIMEOUT_MS = Number(process.env.HOST_REPL_DEFAULT_TIMEOUT_MS || 30_000);
 const MAX_TIMEOUT_MS = Number(process.env.HOST_REPL_MAX_TIMEOUT_MS || 600_000);
@@ -48,6 +65,7 @@ function isCmdExe(shellPath) {
 }
 
 const PS_UTF8_PREAMBLE =
+  "$ProgressPreference = 'SilentlyContinue'; " +
   "$__utf8 = [System.Text.UTF8Encoding]::new($false); " +
   "[Console]::InputEncoding = $__utf8; " +
   "[Console]::OutputEncoding = $__utf8; " +
