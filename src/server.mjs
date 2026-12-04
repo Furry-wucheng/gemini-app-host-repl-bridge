@@ -56,6 +56,7 @@ const nodeRegistry =
     ? null
     : new NodeRegistry({
         auditLogger,
+        localDefaultShell: shellRuntime.getStats().default_shell,
       });
 
 const router = new McpRouter({

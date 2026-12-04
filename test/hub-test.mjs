@@ -285,6 +285,8 @@ async function run() {
     assert.equal(fleetData.ok, true);
     assert.equal(fleetData.hub.enabled, true);
     assert.equal(fleetData.nodes.length, 4);
+    const localNode = fleetData.nodes.find((n) => n.type === "local");
+    assert.ok(localNode?.default_shell, "local node should include default_shell");
     assert.ok(fleetData.audit.length >= 1);
 
     console.log("ALL MULTI-NODE HUB TESTS PASSED!");

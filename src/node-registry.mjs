@@ -53,8 +53,13 @@ function appendLimited(chunks, totalBytes, chunk, maxBytes) {
 }
 
 export class NodeRegistry {
-  constructor({ configPath, env = process.env, auditLogger } = {}) {
+  constructor({ configPath, env = process.env, auditLogger, localDefaultShell = null } = {}) {
     this.auditLogger = auditLogger;
+    this.localDefaultShell =
+      localDefaultShell ||
+      env.HOST_REPL_SHELL ||
+      env.SHELL ||
+      (process.platform === "win32" ? "powershell.exe" : "/bin/sh");
     this.enabled = false;
     this.defaultNodeId = "local";
     this.localNodeId = "local";
@@ -173,6 +178,7 @@ export class NodeRegistry {
           arch: process.arch,
           hostname: os.hostname(),
           node_version: process.version,
+          default_shell: this.localDefaultShell,
           capabilities: ["shell_exec", "shell_bg", "js_eval", "host_status"],
         });
       } else if (cfg.type === "agent") {
