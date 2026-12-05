@@ -13,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -92,13 +93,29 @@ func NewAgentClient(cfg AgentConfig, rt *ShellRuntime) (*AgentClient, error) {
 		KeepAlive: 15 * time.Second,
 	}
 
+	var tlsCfg *tls.Config
+	if rt.isAndroid {
+		dialer.Resolver = buildAndroidResolver()
+		net.DefaultResolver = dialer.Resolver
+		tlsCfg = &tls.Config{
+			InsecureSkipVerify: cfg.InsecureSkipVerify,
+			RootCAs:            loadAndroidRootCAs(),
+		}
+	} else {
+		if _, err := os.Stat("/etc/resolv.conf"); err != nil {
+			dialer.Resolver = buildAndroidResolver()
+			net.DefaultResolver = dialer.Resolver
+		}
+		tlsCfg = &tls.Config{
+			InsecureSkipVerify: cfg.InsecureSkipVerify,
+		}
+	}
+
 	streamTransport := &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
 		TLSHandshakeTimeout: 15 * time.Second,
 		DisableCompression:  true,
-		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: cfg.InsecureSkipVerify,
-		},
+		TLSClientConfig:     tlsCfg,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			conn, err := dialer.DialContext(ctx, network, addr)
 			if err != nil {
@@ -112,9 +129,7 @@ func NewAgentClient(cfg AgentConfig, rt *ShellRuntime) (*AgentClient, error) {
 		Proxy:               http.ProxyFromEnvironment,
 		DialContext:         dialer.DialContext,
 		TLSHandshakeTimeout: 15 * time.Second,
-		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: cfg.InsecureSkipVerify,
-		},
+		TLSClientConfig:     tlsCfg,
 	}
 
 	return &AgentClient{

@@ -28,6 +28,8 @@ if is_running; then
   rm -f "$PID_FILE"
   touch "$DISABLED_FILE"
   echo "Agent STOPPED (auto-start paused until started again)."
+  echo "--- Recent log ---"
+  tail -n 10 "$LOG_FILE" 2>/dev/null
 else
   rm -f "$DISABLED_FILE"
   if [ ! -f "$CONF_FILE" ]; then
@@ -35,7 +37,7 @@ else
     exit 1
   fi
   export PATH="/system/bin:/system/xbin:/vendor/bin:/data/adb/magisk:/data/adb/ksu/bin:$PATH"
-  nohup "$BIN" --config "$CONF_FILE" >> "$LOG_FILE" 2>&1 &
+  nohup "$BIN" --config "$CONF_FILE" </dev/null >> "$LOG_FILE" 2>&1 &
   NEW_PID="$!"
   echo "$NEW_PID" > "$PID_FILE"
   sleep 1

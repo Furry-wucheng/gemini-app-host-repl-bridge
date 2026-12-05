@@ -40,5 +40,5 @@ if [ -f "$LOG_FILE" ] && [ "$(wc -c < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 10
 fi
 
 export PATH="/system/bin:/system/xbin:/vendor/bin:/data/adb/magisk:/data/adb/ksu/bin:$PATH"
-nohup "$BIN" --config "$CONF_FILE" >> "$LOG_FILE" 2>&1 &
+nohup "$BIN" --config "$CONF_FILE" </dev/null >> "$LOG_FILE" 2>&1 &
 echo "$!" > "$PID_FILE"
