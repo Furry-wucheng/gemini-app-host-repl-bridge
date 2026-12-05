@@ -428,6 +428,17 @@ if (AGENT_MODE) {
 
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));
+  if (process.platform !== "win32") {
+    process.on("SIGHUP", () => {
+      if (!nodeRegistry?.enabled) return;
+      try {
+        const res = nodeRegistry.reload();
+        console.log(`[host-repl-mcp] hot-reloaded nodes config (total=${res.total_nodes}, added=[${res.added.join(",")}], removed=[${res.removed.join(",")}], online_agents=${res.online_agents})`);
+      } catch (err) {
+        console.error(`[host-repl-mcp] failed to reload nodes config (keeping previous config): ${err?.message || err}`);
+      }
+    });
+  }
 
   server.listen(PORT, HOST, () => {
     console.log(`[host-repl-mcp] listening on http://${HOST}:${PORT}/mcp (Streamable HTTP)`);

@@ -30,6 +30,7 @@ export async function runAgentClient({
   }
 
   const baseUrl = hubUrl.replace(/\/+$/, "").replace(/\/mcp$/, "");
+  const readTimeoutMs = Math.max(15_000, Number(process.env.HOST_REPL_READ_TIMEOUT_MS || 65_000));
   let stopped = false;
   let activeAbort = null;
   let backoffMs = 1000;
@@ -123,9 +124,21 @@ export async function runAgentClient({
       const decoder = new TextDecoder();
       let buffer = "";
 
+      let idleTimer = null;
+      const resetIdleTimer = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          console.error(`[host-repl-agent] SSE stream idle for ${readTimeoutMs}ms, aborting to reconnect...`);
+          if (activeAbort) activeAbort.abort();
+        }, readTimeoutMs);
+        idleTimer.unref?.();
+      };
+      resetIdleTimer();
+      try {
       while (!stopped) {
         const { value, done } = await reader.read();
         if (done) break;
+        resetIdleTimer();
         buffer += decoder.decode(value, { stream: true });
 
         let sepIdx;
@@ -144,6 +157,9 @@ export async function runAgentClient({
             handleCall(callMsg);
           }
         }
+      }
+      } finally {
+        if (idleTimer) clearTimeout(idleTimer);
       }
     } catch (err) {
       if (stopped) break;
