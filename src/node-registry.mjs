@@ -179,7 +179,7 @@ export class NodeRegistry {
           hostname: os.hostname(),
           node_version: process.version,
           default_shell: this.localDefaultShell,
-          capabilities: ["shell_exec", "shell_bg", "js_eval", "host_status"],
+          capabilities: Array.isArray(conn?.info?.capabilities) && conn.info.capabilities.length > 0 ? conn.info.capabilities : ["shell_exec", "shell_bg", "js_eval", "host_status"],
         });
       } else if (cfg.type === "agent") {
         const conn = this.agentConnections.get(id);

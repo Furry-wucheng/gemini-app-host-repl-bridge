@@ -3,3 +3,5 @@ node_modules/
 *.log
 *.jsonl
 token
+dist/
+android/magisk-module/bin/host-repl-agent
