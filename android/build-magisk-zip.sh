@@ -3,6 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ARCH="${1:-arm64}"
+VERSION="${2:-$(git -C "$ROOT_DIR" describe --tags --always --dirty 2>/dev/null || echo v1.0.2)}"
+VERSION_CODE="${3:-}"
 OUT_DIR="$ROOT_DIR/dist"
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "$STAGE_DIR"' EXIT
@@ -18,10 +20,19 @@ mkdir -p "$OUT_DIR"
 cp -R "$ROOT_DIR/android/magisk-module/." "$STAGE_DIR/"
 mkdir -p "$STAGE_DIR/bin"
 
-echo "Building host-repl-agent (linux/$GOARCH, static)..."
+# Stamp version into staged module.prop
+sed -i.bak "s/^version=.*/version=${VERSION}/" "$STAGE_DIR/module.prop"
+if [ -n "$VERSION_CODE" ]; then
+  sed -i.bak "s/^versionCode=.*/versionCode=${VERSION_CODE}/" "$STAGE_DIR/module.prop"
+fi
+rm -f "$STAGE_DIR/module.prop.bak"
+
+echo "Building host-repl-agent (linux/$GOARCH, static, version=$VERSION)..."
 (
   cd "$ROOT_DIR/agent-go"
-  CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath -ldflags="-s -w" -o "$STAGE_DIR/bin/host-repl-agent" .
+  CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -trimpath \
+    -ldflags="-s -w -X main.agentServerVersion=${VERSION}" \
+    -o "$STAGE_DIR/bin/host-repl-agent" .
 )
 
 chmod 755 "$STAGE_DIR/bin/host-repl-agent" "$STAGE_DIR/customize.sh" "$STAGE_DIR/service.sh" "$STAGE_DIR/action.sh" "$STAGE_DIR/uninstall.sh"

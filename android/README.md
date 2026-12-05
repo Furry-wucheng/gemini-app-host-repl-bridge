@@ -49,5 +49,5 @@ Add an `agent` node entry to your Hub's `nodes.json` and reload/restart the Hub:
 ## On-Demand Start / Stop
 
 Tap the module's **Action** button (`action.sh`) in Magisk / KernelSU Manager to toggle the agent on or off:
-- When stopped via Action, `/data/adb/host-repl-agent/disabled` is created so it won't auto-start on boot until you toggle it back on.
+- Action only toggles the current running process (useful for reloading `config.env`). To disable auto-start on boot, simply disable the module in Magisk / KernelSU Manager.
 - Logs are written to `/data/adb/host-repl-agent/agent.log`.

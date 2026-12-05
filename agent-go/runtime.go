@@ -26,8 +26,9 @@ const (
 	defaultBgTailBytes   = 16_384
 	maxRetainedBgJobs    = 50
 	agentServerName      = "gemini-host-repl-agent-go"
-	agentServerVersion   = "1.0.0"
 )
+
+var agentServerVersion = "dev"
 
 type shellSession struct {
 	cwd       string
@@ -218,8 +219,10 @@ func (r *ShellRuntime) Platform() string {
 
 func (r *ShellRuntime) Hostname() string {
 	if r.isAndroid {
-		if model := getAndroidProp("ro.product.model"); model != "" {
-			return model
+		for _, prop := range []string{"ro.product.marketname", "ro.product.odm.marketname", "ro.product.model"} {
+			if v := getAndroidProp(prop); v != "" {
+				return v
+			}
 		}
 	}
 	if h, err := os.Hostname(); err == nil && h != "" {

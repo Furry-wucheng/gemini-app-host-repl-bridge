@@ -4,7 +4,6 @@ DATA_DIR="/data/adb/host-repl-agent"
 CONF_FILE="$DATA_DIR/config.env"
 PID_FILE="$DATA_DIR/agent.pid"
 LOG_FILE="$DATA_DIR/agent.log"
-DISABLED_FILE="$DATA_DIR/disabled"
 BIN="$MODDIR/bin/host-repl-agent"
 
 mkdir -p "$DATA_DIR"
@@ -14,11 +13,6 @@ while [ "$(getprop sys.boot_completed)" != "1" ]; do
   sleep 2
 done
 sleep 5
-
-if [ -f "$DISABLED_FILE" ]; then
-  echo "[$(date)] disabled flag present; skipping start" >> "$LOG_FILE"
-  exit 0
-fi
 
 if [ ! -f "$CONF_FILE" ]; then
   echo "[$(date)] missing $CONF_FILE; skipping start" >> "$LOG_FILE"
@@ -41,4 +35,10 @@ fi
 
 export PATH="/system/bin:/system/xbin:/vendor/bin:/data/adb/magisk:/data/adb/ksu/bin:$PATH"
 nohup "$BIN" --config "$CONF_FILE" </dev/null >> "$LOG_FILE" 2>&1 &
-echo "$!" > "$PID_FILE"
+NEW_PID="$!"
+echo "$NEW_PID" > "$PID_FILE"
+
+# Protect daemon from Android LMK (low memory killer)
+if [ -w "/proc/$NEW_PID/oom_score_adj" ]; then
+  echo -500 > "/proc/$NEW_PID/oom_score_adj" 2>/dev/null || true
+fi
