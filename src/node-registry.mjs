@@ -179,7 +179,7 @@ export class NodeRegistry {
           hostname: os.hostname(),
           node_version: process.version,
           default_shell: this.localDefaultShell,
-          capabilities: Array.isArray(conn?.info?.capabilities) && conn.info.capabilities.length > 0 ? conn.info.capabilities : ["shell_exec", "shell_bg", "js_eval", "host_status"],
+          capabilities: ["shell_exec", "shell_bg", "js_eval", "host_status"],
         });
       } else if (cfg.type === "agent") {
         const conn = this.agentConnections.get(id);
@@ -196,7 +196,7 @@ export class NodeRegistry {
           node_version: conn?.info?.node_version || null,
           default_shell: conn?.info?.default_shell || null,
           connected_at: conn ? new Date(conn.connectedAt).toISOString() : null,
-          capabilities: ["shell_exec", "shell_bg", "js_eval", "host_status"],
+          capabilities: Array.isArray(conn?.info?.capabilities) && conn.info.capabilities.length > 0 ? conn.info.capabilities : ["shell_exec", "shell_bg", "js_eval", "host_status"],
         });
       } else if (cfg.type === "http") {
         list.push({
