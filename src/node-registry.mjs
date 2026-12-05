@@ -66,11 +66,13 @@ export class NodeRegistry {
 
     this.nodes = new Map();
     this.agentConnections = new Map();
+    this.lastAgentInfo = new Map();
     this.pendingAgentCalls = new Map();
     this.httpSessions = new Map();
     this.sshSessions = new Map();
 
     const resolvedConfigPath = configPath || env.HOST_REPL_NODES_CONFIG || null;
+    this.configPath = resolvedConfigPath;
     const explicitHub = env.HOST_REPL_HUB_MODE === "1" || env.HOST_REPL_HUB_MODE === "true";
 
     if (resolvedConfigPath) {
@@ -99,14 +101,24 @@ export class NodeRegistry {
     });
   }
 
-  _loadConfigFile(configPath) {
+  _parseConfigFile(configPath) {
     const raw = fs.readFileSync(configPath, "utf8");
     const parsed = JSON.parse(raw);
 
+    const nextNodes = new Map();
+    let nextLocalNodeId = null;
+
     if (parsed.local_node !== false) {
-      this._initLocalNode(typeof parsed.local_node === "object" ? parsed.local_node : {});
-    } else {
-      this.localNodeId = null;
+      const cfg = typeof parsed.local_node === "object" ? parsed.local_node : {};
+      const id = String(cfg.id || "local").trim();
+      nextLocalNodeId = id;
+      nextNodes.set(id, {
+        id,
+        type: "local",
+        description: cfg.description || `Local host (${os.hostname()})`,
+        tags: Array.isArray(cfg.tags) ? cfg.tags : ["local", process.platform],
+        enabled: cfg.enabled !== false,
+      });
     }
 
     for (const entry of parsed.nodes || []) {
@@ -126,7 +138,7 @@ export class NodeRegistry {
       if (entry.type === "ssh" && !entry.target) {
         throw new Error(`SSH node '${id}' requires a 'target' (e.g. user@host)`);
       }
-      this.nodes.set(id, {
+      nextNodes.set(id, {
         ...entry,
         id,
         description: entry.description || "",
@@ -134,19 +146,97 @@ export class NodeRegistry {
       });
     }
 
+    let nextDefaultNodeId = null;
     if (parsed.default_node) {
-      if (!this.nodes.has(parsed.default_node)) {
+      if (!nextNodes.has(parsed.default_node)) {
         throw new Error(`default_node '${parsed.default_node}' is not defined in ${configPath}`);
       }
-      this.defaultNodeId = parsed.default_node;
-    } else if (this.localNodeId) {
-      this.defaultNodeId = this.localNodeId;
+      nextDefaultNodeId = parsed.default_node;
+    } else if (nextLocalNodeId) {
+      nextDefaultNodeId = nextLocalNodeId;
     } else {
-      const first = this.nodes.keys().next().value;
-      this.defaultNodeId = first || null;
+      const first = nextNodes.keys().next().value;
+      nextDefaultNodeId = first || null;
     }
+
+    return {
+      nodes: nextNodes,
+      localNodeId: nextLocalNodeId,
+      defaultNodeId: nextDefaultNodeId,
+    };
   }
 
+  _loadConfigFile(configPath) {
+    const parsed = this._parseConfigFile(configPath);
+    this.nodes = parsed.nodes;
+    this.localNodeId = parsed.localNodeId;
+    this.defaultNodeId = parsed.defaultNodeId;
+  }
+
+  reload() {
+    if (!this.configPath) {
+      return { ok: false, error: "No nodes config file configured for reload." };
+    }
+    const prevNodes = this.nodes;
+    const next = this._parseConfigFile(this.configPath);
+
+    const added = [];
+    const removed = [];
+    for (const id of next.nodes.keys()) {
+      if (!prevNodes.has(id)) added.push(id);
+    }
+    for (const id of prevNodes.keys()) {
+      if (!next.nodes.has(id)) removed.push(id);
+    }
+
+    this.nodes = next.nodes;
+    this.localNodeId = next.localNodeId;
+    this.defaultNodeId = next.defaultNodeId;
+
+    // Disconnect only agents that were removed or had their token rotated
+    for (const [id, conn] of this.agentConnections.entries()) {
+      const nextCfg = this.nodes.get(id);
+      const prevCfg = prevNodes.get(id);
+      const tokenChanged =
+        !nextCfg ||
+        nextCfg.type !== "agent" ||
+        !prevCfg ||
+        !timingSafeEqualStr(prevCfg.token, nextCfg.token);
+      if (tokenChanged) {
+        clearInterval(conn.heartbeat);
+        if (!conn.res.writableEnded) {
+          try {
+            conn.res.end();
+          } catch {
+            // ignore
+          }
+        }
+        this.agentConnections.delete(id);
+        this.lastAgentInfo.delete(id);
+      }
+    }
+
+    for (const id of removed) {
+      this.lastAgentInfo.delete(id);
+    }
+
+    this.auditLogger?.write({
+      event: "nodes_reloaded",
+      total_nodes: this.nodes.size,
+      added,
+      removed,
+      online_agents: this.agentConnections.size,
+    });
+
+    return {
+      ok: true,
+      total_nodes: this.nodes.size,
+      default_node: this.defaultNodeId,
+      added,
+      removed,
+      online_agents: this.agentConnections.size,
+    };
+  }
   resolveNodeId(requestedNode) {
     const target = requestedNode ? String(requestedNode).trim() : this.defaultNodeId;
     if (!target) {
@@ -183,6 +273,13 @@ export class NodeRegistry {
         });
       } else if (cfg.type === "agent") {
         const conn = this.agentConnections.get(id);
+        const info = conn?.info || this.lastAgentInfo.get(id) || null;
+        const caps =
+          Array.isArray(info?.capabilities) && info.capabilities.length > 0
+            ? info.capabilities
+            : Array.isArray(cfg.capabilities) && cfg.capabilities.length > 0
+              ? cfg.capabilities
+              : ["shell_exec", "shell_bg", "js_eval", "host_status"];
         list.push({
           id,
           type: "agent",
@@ -190,13 +287,13 @@ export class NodeRegistry {
           is_default: id === this.defaultNodeId,
           description: cfg.description,
           tags: cfg.tags,
-          platform: conn?.info?.platform || null,
-          arch: conn?.info?.arch || null,
-          hostname: conn?.info?.hostname || null,
-          node_version: conn?.info?.node_version || null,
-          default_shell: conn?.info?.default_shell || null,
+          platform: info?.platform || null,
+          arch: info?.arch || null,
+          hostname: info?.hostname || null,
+          node_version: info?.node_version || null,
+          default_shell: info?.default_shell || null,
           connected_at: conn ? new Date(conn.connectedAt).toISOString() : null,
-          capabilities: Array.isArray(conn?.info?.capabilities) && conn.info.capabilities.length > 0 ? conn.info.capabilities : ["shell_exec", "shell_bg", "js_eval", "host_status"],
+          capabilities: caps,
         });
       } else if (cfg.type === "http") {
         list.push({
@@ -332,6 +429,9 @@ export class NodeRegistry {
 
     const conn = { res, heartbeat, info, connectedAt: Date.now() };
     this.agentConnections.set(cfg.id, conn);
+    if (info && Object.keys(info).length > 0) {
+      this.lastAgentInfo.set(cfg.id, info);
+    }
 
     this.auditLogger?.write({
       event: "agent_connected",
