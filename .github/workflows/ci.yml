@@ -17,6 +17,9 @@ jobs:
       - name: Syntax check
         run: node --check src/*.mjs
       - name: Run Node tests
+        env:
+          HOST_REPL_SHELL: /bin/bash
+          SHELL: /bin/bash
         run: npm test
 
   go-agent-tests:
