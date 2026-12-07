@@ -1,5 +1,6 @@
 import { Cloud, Globe, Lock, Server, Smartphone, Terminal } from "lucide-react";
 import Link from "next/link";
+import { CodingAgentDemo } from "@/components/coding-agent-demo";
 
 const copy = {
   en: {
@@ -136,7 +137,9 @@ export default async function HomePage({
         </div>
       </div>
 
-      <section className="mt-16 grid w-full max-w-5xl gap-4 text-left sm:grid-cols-2 lg:grid-cols-3">
+      <CodingAgentDemo lang={lang} />
+
+      <section className="mt-12 grid w-full max-w-5xl gap-4 text-left sm:grid-cols-2 lg:grid-cols-3">
         {t.features.map((item) => {
           const Icon = item.icon;
           return (
