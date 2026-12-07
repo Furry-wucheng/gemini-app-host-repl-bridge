@@ -11,6 +11,7 @@ import { AuditLogger } from "../infra/audit.js";
 import { createBearerVerifier, readTokenOrThrow } from "../infra/auth.js";
 import { loadConfig } from "../infra/config.js";
 import { createMcpServer } from "../mcp/server.js";
+import { UpstreamMcpManager } from "../mcp/upstream/manager.js";
 import { JsReplRuntime } from "../runtime/js-repl.js";
 import { ShellRuntime } from "../runtime/shell.js";
 import { hydrateProcessEnvFromUserShell, type ShellEnvStatus } from "../runtime/shell-env.js";
@@ -45,7 +46,16 @@ const shellEnvReady = hydrateProcessEnvFromUserShell({
 const shellRuntime = new ShellRuntime({
   isShellEnvLoaded: () => shellEnvStatus.loaded,
 });
-const jsRepl = new JsReplRuntime();
+const upstreamMcp = new UpstreamMcpManager({
+  stateDir: config.stateDir,
+  configPath: config.mcpConfigPath,
+  callbackBaseUrl: `http://${config.host}:${config.port}`,
+});
+const jsRepl = new JsReplRuntime({
+  extraGlobals: {
+    mcp: upstreamMcp.createReplNamespace(),
+  },
+});
 const auditLogger = new AuditLogger(config.stateDir, config.auditEnabled);
 
 const makeMcpServer = () =>
@@ -57,6 +67,7 @@ const makeMcpServer = () =>
     port: stdioMode ? null : config.port,
     shellEnvReady,
     getShellEnvStatus: () => ({ ...shellEnvStatus }),
+    getUpstreamMcpStatus: () => upstreamMcp.status(),
   });
 
 if (stdioMode) {
@@ -65,7 +76,7 @@ if (stdioMode) {
   await server.connect(transport);
   process.stdin.on("close", () => {
     shellRuntime.cleanupAll();
-    process.exit(0);
+    upstreamMcp.closeAll().finally(() => process.exit(0));
   });
 } else {
   let token: string;
@@ -111,8 +122,38 @@ if (stdioMode) {
       shellEnv: { ...shellEnvStatus },
       shell: shellRuntime.getStats(),
       jsRepl: jsRepl.getStats(),
+      upstreamMcp: upstreamMcp.status(),
     }),
   );
+
+  app.get("/oauth/callback", async (c) => {
+    const error = c.req.query("error");
+    if (error) {
+      const desc = c.req.query("error_description") || error;
+      return c.html(
+        `<!doctype html><html><body><h2>OAuth Authorization Failed</h2><p>${desc.replace(/[<>&"]/g, "")}</p></body></html>`,
+        400,
+      );
+    }
+    const code = c.req.query("code");
+    const state = c.req.query("state");
+    if (!code || !state) {
+      return c.text("Missing OAuth code or state parameter", 400);
+    }
+    try {
+      const { serverName } = await upstreamMcp.handleOAuthCallback(code, state);
+      const safeName = serverName.replace(/[<>&"]/g, "");
+      return c.html(
+        `<!doctype html><html><body><h2>Authorization Complete</h2><p>MCP server <strong>${safeName}</strong> is now authorized. You can close this tab and retry in Gemini.</p></body></html>`,
+      );
+    } catch (err) {
+      const msg = (err instanceof Error ? err.message : String(err)).replace(/[<>&"]/g, "");
+      return c.html(
+        `<!doctype html><html><body><h2>OAuth Callback Error</h2><p>${msg}</p></body></html>`,
+        400,
+      );
+    }
+  });
 
   app.all("/mcp", async (c) => {
     if (!isAuthorized(c.req.header("authorization"))) {
@@ -218,6 +259,7 @@ if (stdioMode) {
     }
     sessions.clear();
     shellRuntime.cleanupAll();
+    upstreamMcp.closeAll().catch(() => {});
     httpServer.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();
   };

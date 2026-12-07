@@ -6,6 +6,7 @@ import type { AuditLogger } from "../infra/audit.js";
 import type { JsReplRuntime } from "../runtime/js-repl.js";
 import type { ShellRuntime } from "../runtime/shell.js";
 import type { ShellEnvStatus } from "../runtime/shell-env.js";
+import type { UpstreamServerStatus } from "./upstream/manager.js";
 
 export const SERVER_INFO = {
   name: "gemini-mac-host-repl-bridge",
@@ -20,6 +21,7 @@ export interface McpServerDeps {
   port?: number | null;
   shellEnvReady?: Promise<ShellEnvStatus> | null;
   getShellEnvStatus?: () => ShellEnvStatus;
+  getUpstreamMcpStatus?: () => UpstreamServerStatus[];
 }
 
 function summarizeForAudit(name: string, args: Record<string, unknown>): Record<string, unknown> {
@@ -56,9 +58,15 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     port = null,
     shellEnvReady = null,
     getShellEnvStatus,
+    getUpstreamMcpStatus,
   } = deps;
 
-  const server = new McpServer(SERVER_INFO);
+  const server = new McpServer(SERVER_INFO, {
+    instructions:
+      "Unsandboxed macOS host shell and persistent Node.js REPL with integrated upstream MCP tools. " +
+      "Inside js_eval, use the global `mcp` object (`mcp.status()`, `await mcp.search(query?)`, `await mcp.describe(server, tool?)`, `await mcp.<server>.<tool>(args)`, `await mcp.auth(server)`, `await mcp.reload()`). " +
+      "Upstream MCP servers are configured in ~/.local/share/host-repl-mcp/mcp-servers.json (or HOST_REPL_MCP_CONFIG).",
+  });
 
   const runAudited = async <TArgs extends Record<string, unknown>>(
     tool: string,
@@ -265,7 +273,14 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     "js_eval",
     {
       description:
-        "Evaluate JavaScript in a persistent unsandboxed Node.js REPL session (vm.Context) with full Node built-ins (require, dynamic import, fetch, fs, child_process), top-level await, and console capture. Args: { code (required), session_id?, cwd?, timeout_ms?, max_output_bytes? }. Prefer js_eval over shell_exec + python/sed/heredoc for reading/parsing JSON and multi-file edits (define reusable globalThis helpers like edit(file, from, to) once and reuse across calls with zero shell-escaping overhead). cwd sets process.cwd(), __dirname, and relative require() for the session; persist values via globalThis.x or bare x = ...; last result is in $_.",
+        "Evaluate JavaScript in a persistent unsandboxed Node.js REPL session (vm.Context) with full Node built-ins (require, dynamic import, fetch, fs, child_process), top-level await, console capture, and integrated upstream MCP servers via global `mcp`. " +
+        "Args: { code (required), session_id?, cwd?, timeout_ms?, max_output_bytes? }. " +
+        "Upstream MCP API inside js_eval: " +
+        "(1) Discover: `mcp.status()`, `await mcp.search(query?)`, `await mcp.describe(server, tool?)` (returns compact TS signatures; lazy-connected & cached). " +
+        "(2) Call: `await mcp.<server>.<tool>(args, opts?)` (hyphens/dots sanitized to `_`) or `await mcp.call(server, rawTool, args, opts?)`; auto-unwraps `structuredContent` or JSON text (raw MCP result on `.$raw`; pass `{ raw: true, throwOnError: false }` to override; throws on `isError: true` by default). " +
+        "(3) Manage/OAuth: `await mcp.auth(server)` (starts OAuth 2.1 browser flow & returns `{ authorized, authorization_url, browser_opened }`), `await mcp.connect(server)`, `await mcp.disconnect(server)`, `await mcp.reload()`. " +
+        "Config file: `~/.local/share/host-repl-mcp/mcp-servers.json` (`{ mcpServers: { name: { command, args, env?, idleTimeoutMs? } | { url, headers?, auth?: 'oauth', idleTimeoutMs? } } }`), call `await mcp.reload()` after edits. " +
+        "Prefer js_eval over shell_exec for JSON/multi-file edits; `cwd` sets process.cwd(), __dirname, and relative require(); persist values via globalThis.x or bare x = ...; last result is in $_.",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -331,7 +346,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     "host_status",
     {
       description:
-        "Return unsandboxed host runtime status (Node version, user, hostname, uptime, active shell/JS sessions, running background jobs).",
+        "Return unsandboxed host runtime status (Node version, user, hostname, uptime, inherited shell env, active shell/JS sessions, running background jobs, and configured upstream MCP servers with connection & OAuth status).",
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
@@ -357,6 +372,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           shell_env: getShellEnvStatus ? getShellEnvStatus() : null,
           shell: shellRuntime.getStats(),
           js_repl: jsRepl.getStats(),
+          upstream_mcp: getUpstreamMcpStatus ? getUpstreamMcpStatus() : [],
         },
       })),
   );

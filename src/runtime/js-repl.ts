@@ -129,10 +129,19 @@ function resolveCwd(cwd?: string): string | null {
   return fs.existsSync(resolved) ? resolved : null;
 }
 
+export interface JsReplRuntimeOptions {
+  extraGlobals?: Record<string, unknown>;
+}
+
 export class JsReplRuntime {
   private readonly sessions = new Map<string, JsReplSession>();
+  private readonly extraGlobals: Record<string, unknown>;
   // Serialize evals so process.chdir(session.cwd) is race-free across concurrent calls.
   private evalQueue: Promise<unknown> = Promise.resolve();
+
+  constructor(options: JsReplRuntimeOptions = {}) {
+    this.extraGlobals = options.extraGlobals ?? {};
+  }
 
   createSession(sessionId: string, cwd?: string): JsReplSession {
     const effectiveCwd = resolveCwd(cwd) || DEFAULT_CWD;
@@ -195,6 +204,7 @@ export class JsReplRuntime {
       __dirname: effectiveCwd,
       __filename: path.join(effectiveCwd, "__host_repl__.cjs"),
       $_: undefined,
+      ...this.extraGlobals,
     };
 
     const ctx = vm.createContext(sandbox, {

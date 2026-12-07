@@ -6,25 +6,17 @@ import { loadConfig } from "../infra/config.js";
 const config = loadConfig();
 const token = readTokenOrThrow(config.tokenPath);
 let sessionId: string | null = null;
+let initGate: Promise<void> | null = null;
 
 interface JsonRpcMessage {
   id?: string | number | null;
+  method?: string;
   [key: string]: unknown;
 }
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY });
 
-rl.on("line", async (line) => {
-  const trimmed = line.trim();
-  if (!trimmed) return;
-
-  let msg: JsonRpcMessage;
-  try {
-    msg = JSON.parse(trimmed) as JsonRpcMessage;
-  } catch {
-    return;
-  }
-
+async function forwardMessage(msg: JsonRpcMessage): Promise<void> {
   try {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
@@ -81,6 +73,30 @@ rl.on("line", async (line) => {
         })}\n`,
       );
     }
+  }
+}
+
+rl.on("line", (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+
+  let msg: JsonRpcMessage;
+  try {
+    msg = JSON.parse(trimmed) as JsonRpcMessage;
+  } catch {
+    return;
+  }
+
+  if (msg.method === "initialize") {
+    initGate = forwardMessage(msg);
+    return;
+  }
+
+  const gate = initGate;
+  if (gate) {
+    void gate.then(() => forwardMessage(msg));
+  } else {
+    void forwardMessage(msg);
   }
 });
 

@@ -139,6 +139,11 @@ const rl = readline.createInterface({ input: p.stdout });
 
 rl.on("line", (line) => {
   const msg = JSON.parse(line);
+  if (msg.error) {
+    console.error("RPC ERROR:", msg);
+    p.kill();
+    process.exit(1);
+  }
   if (msg.id === 1) console.log("INIT OK:", msg.result.serverInfo);
   if (msg.id === 2) console.log("TOOLS:", msg.result.tools.map((t) => t.name));
   if (msg.id === 3) console.log("SHELL OK:", JSON.parse(msg.result.content[0].text).stdout.trim());

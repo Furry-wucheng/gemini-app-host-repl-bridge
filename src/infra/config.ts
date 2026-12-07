@@ -11,6 +11,7 @@ const positiveInt = (fallback: number) =>
 const EnvSchema = z.object({
   HOST_REPL_PORT: positiveInt(18766),
   HOST_REPL_DIR: z.string().optional(),
+  HOST_REPL_MCP_CONFIG: z.string().optional(),
   HOST_REPL_URL: z.string().optional(),
   HOST_REPL_SHELL: z.string().optional(),
   SHELL: z.string().optional(),
@@ -30,6 +31,7 @@ export interface AppConfig {
   port: number;
   stateDir: string;
   tokenPath: string;
+  mcpConfigPath: string;
   bridgeUrl: string;
   defaultShell: string;
   defaultCwd: string;
@@ -54,6 +56,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     port,
     stateDir,
     tokenPath: path.join(stateDir, "token"),
+    mcpConfigPath: parsed.HOST_REPL_MCP_CONFIG || path.join(stateDir, "mcp-servers.json"),
     bridgeUrl: parsed.HOST_REPL_URL || `http://127.0.0.1:${port}/mcp`,
     defaultShell: parsed.HOST_REPL_SHELL || parsed.SHELL || "/bin/zsh",
     defaultCwd: parsed.HOST_REPL_DEFAULT_CWD || home,

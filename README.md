@@ -38,6 +38,35 @@ npm run lint      # Biome lint & format check
 - `js_reset`: Reset a JS REPL session (`*` clears all).
 - `host_status`: Inspect runtime status, active sessions, and background jobs.
 
+
+## Upstream MCP Tools in `js_eval`
+
+Configure upstream MCP servers in `~/.local/share/host-repl-mcp/mcp-servers.json` (override with `HOST_REPL_MCP_CONFIG`):
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}" },
+      "idleTimeoutMs": 300000
+    },
+    "linear": {
+      "url": "https://mcp.linear.app/mcp",
+      "auth": "oauth"
+    }
+  }
+}
+```
+
+Inside `js_eval`, use the global `mcp` object (lazy-connected, cached in `cache/tools.json`, auto-reconnecting on disconnect):
+
+- `await mcp.search(query?)`: Search cached/discovered tools across upstream servers.
+- `await mcp.describe(server, tool?)`: View compact TypeScript signatures for a server or tool.
+- `await mcp.<server>.<tool>(args)` / `await mcp.call(server, rawTool, args)`: Call upstream tools with automatic JSON/`structuredContent` unwrapping (throws on `isError: true`).
+- `mcp.status()` / `await mcp.reload()` / `await mcp.auth(server)`: Inspect status, reload config, or trigger browser OAuth 2.1 login (callback at `http://127.0.0.1:18766/oauth/callback`).
+
 ## Operations
 
 - Default port: `18766` (override with `HOST_REPL_PORT`)
