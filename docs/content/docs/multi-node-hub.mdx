@@ -54,7 +54,7 @@ You create a `nodes.json` file based on `nodes.example.json`:
 | `local` | All 8 core tools | The Hub executes tools on its own host. You set `"local_node": false` to disable it. |
 | `agent` | All 8 core tools (Go agent omits `js_*`) | The remote machine opens an outbound tunnel to the Hub without inbound ports. |
 | `http` | All 8 core tools | The Hub connects to a remote Host REPL Bridge HTTP endpoint. |
-| `ssh` | `shell_exec`, `shell_session_reset`, `host_status` | The Hub executes commands over SSH without installing Node.js on the target. |
+| `ssh` | `shell_exec`, `shell_session_reset`, `read_image`, `host_status` | The Hub executes commands over SSH without installing Node.js on the target. |
 
 ## 2. Start the Hub
 

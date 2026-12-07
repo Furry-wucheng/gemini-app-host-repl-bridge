@@ -200,6 +200,7 @@ describe("host-repl-mcp end-to-end", () => {
         "shell_bg_kill",
         "js_eval",
         "js_reset",
+        "read_image",
         "host_status",
       ]),
     );

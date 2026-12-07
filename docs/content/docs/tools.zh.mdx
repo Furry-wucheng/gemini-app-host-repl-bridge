@@ -3,7 +3,7 @@ title: 核心 MCP 工具
 description: 宿主机 Shell、后台任务、Node.js REPL 与状态查询工具的参数参考。
 ---
 
-Host REPL Bridge 提供 8 个核心 MCP 工具。多节点 Hub 模式额外提供第 9 个工具 `list_nodes`。
+Host REPL Bridge 提供 9 个核心 MCP 工具。多节点 Hub 模式额外提供第 10 个工具 `list_nodes`。
 
 ## Shell 工具
 
@@ -53,6 +53,17 @@ Host REPL Bridge 提供 8 个核心 MCP 工具。多节点 Hub 模式额外提�
 ### `js_reset`
 
 `js_reset` 清空并重建指定的 JS REPL 会话。你传入 `session_id: "*"` 来清空全部 JS 会话。
+
+## 图片读取
+
+### `read_image`
+
+`read_image` 从目标宿主机读取本地图片文件（上限 20 MiB），并以原生 MCP `image` 内容块返回，同时支持 Node.js、Go/Android Agent 与 SSH 节点。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `path` | `string`（必填） | 目标宿主机上的图片文件路径（支持 `~`）。 |
+| `mime_type` | `string` | 可选 MIME 类型覆盖；省略时根据文件头魔数和扩展名自动识别（支持 PNG、JPEG、WebP、GIF、BMP、SVG）。 |
 
 ## 宿主机状态
 

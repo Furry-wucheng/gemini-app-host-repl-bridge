@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ const (
 	bgBufferMaxBytes     = 262_144
 	defaultBgTailBytes   = 16_384
 	maxRetainedBgJobs    = 50
+	maxImageBytes        = 20 * 1024 * 1024
 	agentServerName      = "gemini-host-repl-agent-go"
 )
 
@@ -207,7 +209,7 @@ func NewShellRuntime() *ShellRuntime {
 }
 
 func (r *ShellRuntime) Capabilities() []string {
-	return []string{"shell_exec", "shell_bg", "shell_session_reset", "host_status"}
+	return []string{"shell_exec", "shell_bg", "shell_session_reset", "read_image", "host_status"}
 }
 
 func (r *ShellRuntime) Platform() string {
@@ -849,6 +851,99 @@ func (r *ShellRuntime) GetStats() map[string]any {
 		"total_bg_jobs":   len(r.bgJobs),
 		"running_bg_jobs": runningBg,
 	}
+}
+
+type imageReadResult struct {
+	Path     string
+	MimeType string
+	Bytes    int
+	Data     string
+}
+
+func inferImageMimeType(filePath string, data []byte) string {
+	if len(data) >= 12 {
+		if data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4e && data[3] == 0x47 {
+			return "image/png"
+		}
+		if data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
+			return "image/jpeg"
+		}
+		if data[0] == 0x47 && data[1] == 0x49 && data[2] == 0x46 && data[3] == 0x38 {
+			return "image/gif"
+		}
+		if data[0] == 0x52 && data[1] == 0x49 && data[2] == 0x46 && data[3] == 0x46 &&
+			data[8] == 0x57 && data[9] == 0x45 && data[10] == 0x42 && data[11] == 0x50 {
+			return "image/webp"
+		}
+	}
+	if len(data) >= 2 && data[0] == 0x42 && data[1] == 0x4d {
+		return "image/bmp"
+	}
+	switch strings.ToLower(filepath.Ext(filePath)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	case ".gif":
+		return "image/gif"
+	case ".bmp":
+		return "image/bmp"
+	case ".svg":
+		return "image/svg+xml"
+	default:
+		return "image/png"
+	}
+}
+
+func (r *ShellRuntime) ReadImage(args map[string]any) (*imageReadResult, error) {
+	rawPath := strings.TrimSpace(strArg(args, "path"))
+	if rawPath == "" {
+		return nil, errors.New("read_image requires a non-empty 'path' string")
+	}
+
+	expanded := rawPath
+	if expanded == "~" {
+		expanded = r.Homedir()
+	} else if strings.HasPrefix(expanded, "~/") || strings.HasPrefix(expanded, "~\\") {
+		expanded = filepath.Join(r.Homedir(), expanded[2:])
+	}
+	if !filepath.IsAbs(expanded) {
+		expanded = filepath.Join(r.defaultCwd, expanded)
+	}
+	resolvedPath := filepath.Clean(expanded)
+
+	info, err := os.Stat(resolvedPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat image %s: %w", resolvedPath, err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("path is a directory, not an image file: %s", resolvedPath)
+	}
+	if info.Size() > maxImageBytes {
+		return nil, fmt.Errorf("image exceeds %d byte limit (%d bytes): %s", maxImageBytes, info.Size(), resolvedPath)
+	}
+
+	data, err := os.ReadFile(resolvedPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read image %s: %w", resolvedPath, err)
+	}
+	if len(data) > maxImageBytes {
+		return nil, fmt.Errorf("image exceeds %d byte limit (%d bytes): %s", maxImageBytes, len(data), resolvedPath)
+	}
+
+	mimeType := strings.TrimSpace(strArg(args, "mime_type"))
+	if mimeType == "" {
+		mimeType = inferImageMimeType(resolvedPath, data)
+	}
+
+	return &imageReadResult{
+		Path:     resolvedPath,
+		MimeType: mimeType,
+		Bytes:    len(data),
+		Data:     base64.StdEncoding.EncodeToString(data),
+	}, nil
 }
 
 func (r *ShellRuntime) HostStatus() map[string]any {

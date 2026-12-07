@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { inferImageMimeType, MAX_IMAGE_BYTES } from "../runtime/image.js";
 import type { SshNodeConfig } from "./config.js";
 
 const SSH_MAX_OUTPUT_BYTES = 65_536;
@@ -123,12 +124,92 @@ export class SshNodeExecutor {
                 arch: parts[1] || null,
                 hostname: parts[2] || null,
                 user: parts[3] || null,
-                capabilities: ["shell_exec", "shell_session_reset", "host_status"],
+                capabilities: ["shell_exec", "shell_session_reset", "read_image", "host_status"],
               },
               null,
               2,
             ),
           },
+        ],
+      };
+    }
+
+    if (toolName === "read_image") {
+      const rawPath = typeof args.path === "string" ? args.path.trim() : "";
+      if (!rawPath) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                {
+                  ok: false,
+                  node: cfg.id,
+                  error: "read_image requires a non-empty 'path' string.",
+                },
+                null,
+                2,
+              ),
+            },
+          ],
+        };
+      }
+      const quoted = shellQuotePosix(rawPath);
+      const script = [
+        `p=${quoted}`,
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX parameter expansion
+        'case "$p" in "~") p="$HOME" ;; "~/"*) p="$HOME/${p#~/}" ;; esac',
+        'if [ ! -e "$p" ]; then echo "File not found: $p" >&2; exit 2; fi',
+        'if [ -d "$p" ]; then echo "Path is a directory, not an image file: $p" >&2; exit 2; fi',
+        'sz=$(wc -c < "$p" | tr -d " \t\r\n")',
+        `if [ "$sz" -gt ${MAX_IMAGE_BYTES} ]; then echo "Image exceeds ${MAX_IMAGE_BYTES} byte limit ($sz bytes): $p" >&2; exit 2; fi`,
+        'base64 < "$p" | tr -d "\r\n"',
+      ].join("; ");
+      const probe = await this.runCommand(cfg, {
+        command: script,
+        timeout_ms: 60_000,
+        max_output_bytes: Math.ceil(MAX_IMAGE_BYTES * 1.4) + 1024,
+      });
+      if (!probe.ok) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                {
+                  ok: false,
+                  node: cfg.id,
+                  error:
+                    probe.stderr.trim() ||
+                    `Failed to read image over SSH (exit ${probe.exit_code})`,
+                },
+                null,
+                2,
+              ),
+            },
+          ],
+        };
+      }
+      const b64 = probe.stdout.trim();
+      const buf = Buffer.from(b64, "base64");
+      const mimeType =
+        typeof args.mime_type === "string" && args.mime_type.trim()
+          ? args.mime_type.trim()
+          : inferImageMimeType(rawPath, buf);
+      return {
+        isError: false,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(
+              { ok: true, node: cfg.id, path: rawPath, mimeType, bytes: buf.length },
+              null,
+              2,
+            ),
+          },
+          { type: "image", data: b64, mimeType },
         ],
       };
     }
@@ -143,7 +224,7 @@ export class SshNodeExecutor {
               {
                 ok: false,
                 node: cfg.id,
-                error: `Tool '${toolName}' is not supported on SSH-only node '${cfg.id}'. Supported tools: shell_exec, shell_session_reset, host_status.`,
+                error: `Tool '${toolName}' is not supported on SSH-only node '${cfg.id}'. Supported tools: shell_exec, shell_session_reset, read_image, host_status.`,
               },
               null,
               2,

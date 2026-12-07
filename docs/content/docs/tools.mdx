@@ -3,7 +3,7 @@ title: Core MCP Tools
 description: Reference for shell execution, background jobs, Node.js REPL, and host status tools.
 ---
 
-Host REPL Bridge exposes 8 core MCP tools. Hub mode adds a 9th tool named `list_nodes`.
+Host REPL Bridge exposes 9 core MCP tools. Hub mode adds a 10th tool named `list_nodes`.
 
 ## Shell Tools
 
@@ -53,6 +53,17 @@ You call `emitImage(input, mimeType?)` inside `js_eval` to attach an image direc
 ### `js_reset`
 
 `js_reset` clears and recreates a JS REPL session. You pass `session_id: "*"` to clear all JS sessions.
+
+## Images
+
+### `read_image`
+
+`read_image` reads an image file from the target host (up to 20 MiB) and returns it as a native MCP image content block. It works on Node.js, Go/Android agent, and SSH nodes.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `path` | `string` (required) | Path to the image file on the target host (supports `~`). |
+| `mime_type` | `string` | Optional MIME type override. The server auto-detects PNG, JPEG, WebP, GIF, BMP, and SVG when omitted. |
 
 ## Host Status
 

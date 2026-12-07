@@ -122,7 +122,7 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
       home: os.homedir(),
       node_version: process.version,
       default_shell: opts.defaultShell || null,
-      capabilities: ["shell_exec", "shell_bg", "js_eval", "host_status"],
+      capabilities: ["shell_exec", "shell_bg", "js_eval", "read_image", "host_status"],
     };
     const headers: Record<string, string> = {
       Authorization: `Bearer ${opts.nodeToken}`,

@@ -42,8 +42,10 @@ type callMessage struct {
 }
 
 type mcpContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
 }
 
 type mcpResult struct {
@@ -194,6 +196,25 @@ func (a *AgentClient) dispatchTool(tool string, args map[string]any) *mcpResult 
 		payload, err = a.rt.GetBackgroundStatus(args)
 	case "shell_bg_kill":
 		payload, err = a.rt.KillBackground(args)
+	case "read_image":
+		imgRes, imgErr := a.rt.ReadImage(args)
+		if imgErr != nil {
+			err = imgErr
+			break
+		}
+		metaJSON, _ := json.MarshalIndent(map[string]any{
+			"ok":       true,
+			"path":     imgRes.Path,
+			"mimeType": imgRes.MimeType,
+			"bytes":    imgRes.Bytes,
+		}, "", "  ")
+		return &mcpResult{
+			IsError: false,
+			Content: []mcpContent{
+				{Type: "text", Text: string(metaJSON)},
+				{Type: "image", Data: imgRes.Data, MimeType: imgRes.MimeType},
+			},
+		}
 	case "host_status":
 		payload = a.rt.HostStatus()
 	case "js_eval", "js_reset":

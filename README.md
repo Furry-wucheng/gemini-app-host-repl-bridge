@@ -46,6 +46,7 @@ npm run lint      # Biome lint & format check
 - `shell_bg_start` / `shell_bg_status` / `shell_bg_kill`: Manage background shell processes.
 - `js_eval`: Persistent Node.js `vm.Context` REPL supporting `require`, dynamic `import()`, `fetch`, console capture, and top-level `await` (last result in `$_`).
 - `js_reset`: Reset a JS REPL session (`*` clears all).
+- `read_image`: Read an image file from any node (Node.js, Go/Android agent, or SSH) and return it as a native MCP image block.
 - `host_status`: Inspect runtime status, active sessions, and background jobs.
 
 ## Upstream MCP Tools in `js_eval`
