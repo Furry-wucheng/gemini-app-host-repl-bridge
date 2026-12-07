@@ -68,6 +68,26 @@ func TestShellExecAndSession(t *testing.T) {
 	if existed, _ := resetRes["existed"].(bool); !existed {
 		t.Fatalf("expected existed=true, got %+v", resetRes)
 	}
+
+	// Verify 32-session LRU eviction
+	rt.mu.Lock()
+	base := time.Now().Add(-time.Hour)
+	for i := 0; i < 32; i++ {
+		id := fmt.Sprintf("lru-%d", i)
+		s := rt.getOrCreateSessionLocked(id)
+		s.updatedAt = base.Add(time.Duration(i) * time.Second)
+	}
+	// Touch lru-0 so lru-1 becomes the oldest
+	rt.getOrCreateSessionLocked("lru-0")
+	rt.getOrCreateSessionLocked("lru-32")
+	active := len(rt.sessions)
+	_, has0 := rt.sessions["lru-0"]
+	_, has1 := rt.sessions["lru-1"]
+	_, has32 := rt.sessions["lru-32"]
+	rt.mu.Unlock()
+	if active != 32 || !has0 || has1 || !has32 {
+		t.Fatalf("unexpected LRU state: active=%d has0=%v has1=%v has32=%v", active, has0, has1, has32)
+	}
 }
 
 func TestShellExecTimeout(t *testing.T) {

@@ -11,6 +11,7 @@ const DEFAULT_TIMEOUT_MS = Number(process.env.HOST_REPL_JS_TIMEOUT_MS || 30_000)
 const MAX_TIMEOUT_MS = Number(process.env.HOST_REPL_MAX_TIMEOUT_MS || 600_000);
 const DEFAULT_MAX_OUTPUT_BYTES = Number(process.env.HOST_REPL_MAX_OUTPUT_BYTES || 65_536);
 const MAX_EMITTED_IMAGES = 16;
+const MAX_SESSIONS = 32;
 
 export interface EmittedImage {
   data: string;
@@ -327,7 +328,13 @@ export class JsReplRuntime {
       context: ctx,
     };
 
+    this.sessions.delete(sessionId);
     this.sessions.set(sessionId, session);
+    while (this.sessions.size > MAX_SESSIONS) {
+      const oldest = this.sessions.keys().next().value;
+      if (oldest === undefined) break;
+      this.sessions.delete(oldest);
+    }
     return session;
   }
 
@@ -336,6 +343,8 @@ export class JsReplRuntime {
     if (!session) {
       session = this.createSession(sessionId, cwd);
     } else {
+      this.sessions.delete(sessionId);
+      this.sessions.set(sessionId, session);
       const resolved = resolveCwd(cwd);
       if (resolved) {
         this.setSessionCwd(session, resolved);

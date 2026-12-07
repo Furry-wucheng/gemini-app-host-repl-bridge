@@ -5,6 +5,7 @@ import { inferImageMimeType, MAX_IMAGE_BYTES } from "../runtime/image.js";
 import type { SshNodeConfig } from "./config.js";
 
 const SSH_MAX_OUTPUT_BYTES = 65_536;
+const MAX_SESSIONS_PER_NODE = 32;
 
 interface SshSessionState {
   cwd: string | null;
@@ -59,7 +60,22 @@ function buildSshBaseArgs(cfg: SshNodeConfig): string[] {
 }
 
 export class SshNodeExecutor {
-  private readonly sessions = new Map<string, SshSessionState>();
+  private readonly sessions = new Map<string, Map<string, SshSessionState>>();
+
+  private touchNodeSession(nodeId: string, sessionId: string, sess: SshSessionState): void {
+    let nodeSessions = this.sessions.get(nodeId);
+    if (!nodeSessions) {
+      nodeSessions = new Map<string, SshSessionState>();
+      this.sessions.set(nodeId, nodeSessions);
+    }
+    nodeSessions.delete(sessionId);
+    nodeSessions.set(sessionId, sess);
+    while (nodeSessions.size > MAX_SESSIONS_PER_NODE) {
+      const oldest = nodeSessions.keys().next().value;
+      if (oldest === undefined) break;
+      nodeSessions.delete(oldest);
+    }
+  }
 
   async executeTool(
     cfg: SshNodeConfig,
@@ -88,13 +104,9 @@ export class SshNodeExecutor {
         };
       }
       if (sid === "*") {
-        let cleared = 0;
-        for (const k of Array.from(this.sessions.keys())) {
-          if (k.startsWith(`${cfg.id}:`)) {
-            this.sessions.delete(k);
-            cleared++;
-          }
-        }
+        const nodeSessions = this.sessions.get(cfg.id);
+        const cleared = nodeSessions ? nodeSessions.size : 0;
+        this.sessions.delete(cfg.id);
         return {
           isError: false,
           content: [
@@ -109,7 +121,7 @@ export class SshNodeExecutor {
           ],
         };
       }
-      const existed = this.sessions.delete(`${cfg.id}:${sid}`);
+      const existed = this.sessions.get(cfg.id)?.delete(sid) ?? false;
       return {
         isError: false,
         content: [
@@ -293,8 +305,9 @@ export class SshNodeExecutor {
         : undefined;
     const login = args.login !== false;
 
-    const sessKey = sessionId ? `${cfg.id}:${sessionId}` : null;
-    const sess = sessKey ? this.sessions.get(sessKey) || { cwd: null, env: {} } : null;
+    const sess = sessionId
+      ? this.sessions.get(cfg.id)?.get(sessionId) || { cwd: null, env: {} }
+      : null;
     if (sess && envArg) {
       Object.assign(sess.env, envArg);
     }
@@ -363,7 +376,7 @@ export class SshNodeExecutor {
 
         let stdout = Buffer.concat(stdoutChunks).toString("utf8");
         let finalCwd = effectiveCwd;
-        if (sess && sessKey) {
+        if (sess && sessionId) {
           const markerRe = new RegExp(`\\n?${pwdMarker}(.*?)${pwdMarker}$`);
           const m = stdout.match(markerRe);
           if (m) {
@@ -371,7 +384,7 @@ export class SshNodeExecutor {
             stdout = stdout.slice(0, m.index);
           }
           sess.cwd = finalCwd;
-          this.sessions.set(sessKey, sess);
+          this.touchNodeSession(cfg.id, sessionId, sess);
         }
 
         resolve({

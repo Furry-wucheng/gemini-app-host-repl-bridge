@@ -26,6 +26,7 @@ const (
 	bgBufferMaxBytes     = 262_144
 	defaultBgTailBytes   = 16_384
 	maxRetainedBgJobs    = 50
+	maxSessions          = 32
 	maxImageBytes        = 20 * 1024 * 1024
 	agentServerName      = "gemini-host-repl-agent-go"
 )
@@ -425,14 +426,34 @@ func envArg(args map[string]any, key string) map[string]string {
 }
 
 func (r *ShellRuntime) getOrCreateSessionLocked(sessionID string) *shellSession {
+	now := time.Now()
 	s, ok := r.sessions[sessionID]
 	if !ok {
 		s = &shellSession{
 			cwd:       r.defaultCwd,
 			env:       make(map[string]string),
-			updatedAt: time.Now(),
+			updatedAt: now,
 		}
 		r.sessions[sessionID] = s
+		for len(r.sessions) > maxSessions {
+			var oldestID string
+			var oldestTime time.Time
+			for id, sess := range r.sessions {
+				if id == sessionID {
+					continue
+				}
+				if oldestID == "" || sess.updatedAt.Before(oldestTime) {
+					oldestID = id
+					oldestTime = sess.updatedAt
+				}
+			}
+			if oldestID == "" {
+				break
+			}
+			delete(r.sessions, oldestID)
+		}
+	} else {
+		s.updatedAt = now
 	}
 	return s
 }
