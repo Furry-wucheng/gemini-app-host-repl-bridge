@@ -16,6 +16,20 @@ interface JsonRpcMessage {
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY });
 
+let stdoutClosed = false;
+process.stdout.on("error", (err: NodeJS.ErrnoException) => {
+  if (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED") {
+    stdoutClosed = true;
+    process.exit(0);
+  }
+  throw err;
+});
+
+function writeStdoutLine(line: string): void {
+  if (stdoutClosed || process.stdout.destroyed || !process.stdout.writable) return;
+  process.stdout.write(`${line}\n`);
+}
+
 async function forwardMessage(msg: JsonRpcMessage): Promise<void> {
   try {
     const headers: Record<string, string> = {
@@ -43,34 +57,34 @@ async function forwardMessage(msg: JsonRpcMessage): Promise<void> {
     const text = await res.text();
     if (!res.ok) {
       if (msg.id !== undefined && msg.id !== null) {
-        process.stdout.write(
-          `${JSON.stringify({
+        writeStdoutLine(
+          JSON.stringify({
             jsonrpc: "2.0",
             id: msg.id,
             error: {
               code: -32603,
               message: `host-repl-mcp HTTP ${res.status}: ${text.trim() || res.statusText}`,
             },
-          })}\n`,
+          }),
         );
       }
       return;
     }
 
     if (text.trim()) {
-      process.stdout.write(`${text.trim()}\n`);
+      writeStdoutLine(text.trim());
     }
   } catch (err) {
     if (msg.id !== undefined && msg.id !== null) {
-      process.stdout.write(
-        `${JSON.stringify({
+      writeStdoutLine(
+        JSON.stringify({
           jsonrpc: "2.0",
           id: msg.id,
           error: {
             code: -32603,
             message: `host-repl-mcp bridge error: ${err instanceof Error ? err.message : String(err)}`,
           },
-        })}\n`,
+        }),
       );
     }
   }

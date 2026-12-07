@@ -146,8 +146,20 @@ rl.on("line", (line) => {
   }
   if (msg.id === 1) console.log("INIT OK:", msg.result.serverInfo);
   if (msg.id === 2) console.log("TOOLS:", msg.result.tools.map((t) => t.name));
-  if (msg.id === 3) console.log("SHELL OK:", JSON.parse(msg.result.content[0].text).stdout.trim());
+  if (msg.id === 3) {
+    if (msg.result.isError) {
+      console.error("SHELL ERROR:", msg.result.content[0].text);
+      p.kill();
+      process.exit(1);
+    }
+    console.log("SHELL OK:", JSON.parse(msg.result.content[0].text).stdout.trim());
+  }
   if (msg.id === 4) {
+    if (msg.result.isError) {
+      console.error("JS REPL ERROR:", msg.result.content[0].text);
+      p.kill();
+      process.exit(1);
+    }
     console.log("JS REPL OK:", JSON.parse(msg.result.content[0].text).result);
     p.kill();
     process.exit(0);
@@ -159,7 +171,7 @@ send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "
 send({ jsonrpc: "2.0", method: "notifications/initialized" });
 send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
 send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "shell_exec", arguments: { command: "echo hello-from-unsandboxed-host && whoami" } } });
-send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "js_eval", arguments: { code: "await Promise.resolve(6 * 7)" } } });
+send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "js_eval", arguments: { session_id: "install-selftest", code: "await Promise.resolve(6 * 7)" } } });
 
 setTimeout(() => {
   console.error("Self-test timed out");
