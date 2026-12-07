@@ -519,29 +519,31 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     (args) => executeTool("js_reset", args),
   );
 
-  server.registerTool(
-    "read_image",
-    {
-      description:
-        "Read an image file from the target host and return it as a native MCP image content block (supports PNG, JPEG, WebP, GIF, BMP, SVG up to 20 MiB). Works on Node.js, Go/Android agent, and SSH nodes.",
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
+  if (hubEnabled) {
+    server.registerTool(
+      "read_image",
+      {
+        description:
+          "Read an image file from the target host and return it as a native MCP image content block (supports PNG, JPEG, WebP, GIF, BMP, SVG up to 20 MiB). Works on Node.js, Go/Android agent, and SSH nodes.",
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+        inputSchema: withNodeParam({
+          path: z.string().describe("Path to the image file on the target host (supports ~)."),
+          mime_type: z
+            .string()
+            .optional()
+            .describe(
+              "Optional MIME type override (auto-detected from magic bytes / extension if omitted).",
+            ),
+        }),
       },
-      inputSchema: withNodeParam({
-        path: z.string().describe("Path to the image file on the target host (supports ~)."),
-        mime_type: z
-          .string()
-          .optional()
-          .describe(
-            "Optional MIME type override (auto-detected from magic bytes / extension if omitted).",
-          ),
-      }),
-    },
-    (args) => executeTool("read_image", args),
-  );
+      (args) => executeTool("read_image", args),
+    );
+  }
 
   server.registerTool(
     "host_status",

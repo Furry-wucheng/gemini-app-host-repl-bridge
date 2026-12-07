@@ -1,8 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createLocalToolExecutor } from "../src/mcp/server.js";
+import { NodeRegistry } from "../src/hub/registry.js";
+import { createLocalToolExecutor, createMcpServer } from "../src/mcp/server.js";
 import { JsReplRuntime } from "../src/runtime/js-repl.js";
 import { ShellRuntime } from "../src/runtime/shell.js";
 
@@ -71,5 +74,35 @@ describe("read_image MCP tool", () => {
 
     const dir = await executeTool("read_image", { path: tmpDir });
     expect(dir.isError).toBe(true);
+  });
+
+  it("registers read_image only when Hub mode is enabled", async () => {
+    const shellRuntime = new ShellRuntime();
+    const jsRepl = new JsReplRuntime();
+
+    const listTools = async (hubMode: boolean) => {
+      const nodeRegistry = hubMode
+        ? new NodeRegistry({ hubMode: true, probeIntervalMs: 0 })
+        : undefined;
+      const server = createMcpServer({ shellRuntime, jsRepl, nodeRegistry });
+      const client = new Client({ name: "test-client", version: "1.0.0" });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+      const { tools } = await client.listTools();
+      await Promise.all([client.close(), server.close()]);
+      return tools.map((t) => t.name);
+    };
+
+    const standaloneTools = await listTools(false);
+    expect(standaloneTools).not.toContain("read_image");
+    expect(standaloneTools).not.toContain("list_nodes");
+    expect(standaloneTools).toHaveLength(8);
+
+    const hubTools = await listTools(true);
+    expect(hubTools).toContain("read_image");
+    expect(hubTools).toContain("list_nodes");
+    expect(hubTools).toHaveLength(10);
+
+    shellRuntime.cleanupAll();
   });
 });
