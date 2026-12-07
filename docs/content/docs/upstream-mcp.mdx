@@ -1,19 +1,13 @@
 ---
 title: Upstream MCP in js_eval
-description: Discover, authenticate, and compose any stdio or HTTP MCP server inside JavaScript without bloating your client's tool list.
+description: You call external stdio or HTTP MCP servers through the global mcp object inside js_eval.
 ---
 
-Instead of registering dozens of external MCP tools directly in your assistant's context window, Host REPL Bridge exposes a single global `mcp` namespace inside `js_eval`.
-
-- **Zero extra top-level tools**: Your assistant keeps a small, fast tool list.
-- **Lazy connections & idle disconnect**: Upstream servers connect only when called and automatically close after `idleTimeoutMs`.
-- **Disk-cached tool catalog**: Tool schemas are cached in `~/.local/share/host-repl-mcp/cache/tools.json`.
-- **Automatic unwrapping**: `structuredContent` and JSON text payloads are returned directly as JS objects (raw MCP response is available on `result.$raw`), and `isError: true` throws by default.
-- **Native OAuth 2.1 client**: Supports remote OAuth MCP servers with automatic browser login and token persistence.
+Host REPL Bridge exposes external MCP servers through the global `mcp` object inside `js_eval`. Your assistant avoids loading dozens of top-level tool definitions into its context window.
 
 ## Configuration
 
-Create `~/.local/share/host-repl-mcp/mcp-servers.json` (or set `HOST_REPL_MCP_CONFIG`):
+You create `~/.local/share/host-repl-mcp/mcp-servers.json` (or set `HOST_REPL_MCP_CONFIG`):
 
 ```json
 {
@@ -41,27 +35,26 @@ Create `~/.local/share/host-repl-mcp/mcp-servers.json` (or set `HOST_REPL_MCP_CO
 }
 ```
 
-Environment variable placeholders like `${GITHUB_TOKEN}` are expanded from the daemon's inherited shell environment. After editing the file, call `await mcp.reload()` inside `js_eval` — no restart needed.
+The server expands `${VAR}` placeholders from your shell environment. You run `await mcp.reload()` inside `js_eval` to apply file changes without restarting the daemon.
 
-## JavaScript API Inside `js_eval`
+## Usage Inside `js_eval`
 
-### 1. Discover Servers and Tools
+### Discover Tools
 
 ```js
-// Configured servers, connection state, and OAuth status
 mcp.status();
-
-// Search cached/discovered tools across all servers
 await mcp.search("issue");
-
-// Compact TypeScript signatures for a server or a specific tool
 await mcp.describe("github");
 await mcp.describe("github", "create_issue");
 ```
 
-### 2. Call Upstream Tools
+- `mcp.status()` returns configured servers, connection states, and OAuth states.
+- `await mcp.search(query?)` searches tool names and descriptions across all servers.
+- `await mcp.describe(server, tool?)` returns TypeScript call signatures for a server or tool.
 
-Hyphens and dots in server/tool names are sanitized to `_`:
+### Call Tools
+
+The `mcp` object replaces hyphens and dots in server and tool names with underscores (`_`):
 
 ```js
 const issues = await mcp.github.list_issues({
@@ -69,25 +62,28 @@ const issues = await mcp.github.list_issues({
   repo: "gemini-app-host-repl-bridge",
 });
 
-// Or call by raw tool name with custom options
-const raw = await mcp.call("github", "list-issues", { owner: "org", repo: "repo" }, {
-  raw: true,
-  throwOnError: false,
-});
+const raw = await mcp.call(
+  "github",
+  "list-issues",
+  { owner: "org", repo: "repo" },
+  { raw: true, throwOnError: false },
+);
 ```
 
-### 3. OAuth 2.1 Login and Connection Management
+Each call unwraps JSON payloads into JavaScript objects and attaches the raw MCP response to `result.$raw`. Each call throws an error when the upstream tool returns `isError: true`.
 
-For servers with `"auth": "oauth"`:
+### Authenticate OAuth Servers
+
+You run `await mcp.auth(server)` for servers with `"auth": "oauth"`:
 
 ```js
 await mcp.auth("linear");
-// Returns { authorized, authorization_url, browser_opened }
-// Complete login in the browser (callback: http://127.0.0.1:18766/oauth/callback)
 ```
 
-Other lifecycle helpers:
+The call opens your browser for login and returns `{ authorized, authorization_url, browser_opened }`. The daemon handles the callback at `http://127.0.0.1:18766/oauth/callback`.
 
-- `await mcp.connect(server)` — eagerly connect and refresh tool cache.
-- `await mcp.disconnect(server)` — close an active upstream connection.
-- `await mcp.reload()` — reload `mcp-servers.json` from disk.
+### Manage Connections
+
+- `await mcp.connect(server)` opens the upstream connection and refreshes its tool list.
+- `await mcp.disconnect(server)` closes the upstream connection.
+- `await mcp.reload()` reloads `mcp-servers.json` from disk.

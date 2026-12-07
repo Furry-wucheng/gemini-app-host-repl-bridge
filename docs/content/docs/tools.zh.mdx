@@ -1,66 +1,59 @@
 ---
 title: 核心 MCP 工具
-description: Shell 执行、后台任务、持久化 Node.js REPL 与运行状态检查工具参考。
+description: 宿主机 Shell、后台任务、Node.js REPL 与状态查询工具的参数参考。
 ---
 
-Host REPL Bridge 默认暴露 8 个核心 MCP 工具（启用多节点 Hub 模式后会额外提供 `list_nodes`）。
+Host REPL Bridge 提供 8 个核心 MCP 工具。多节点 Hub 模式额外提供第 9 个工具 `list_nodes`。
 
 ## Shell 工具
 
 ### `shell_exec`
 
-在宿主机上执行非沙盒 Shell 命令或多行脚本。
+`shell_exec` 在宿主机上执行单条或多行 Shell 命令。
 
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
-| `command` | `string` *(必填)* | 要执行的 Shell 命令或脚本。 |
-| `cwd` | `string` | 工作目录（支持 `~`）。若指定了 `session_id`，会同步更新会话的 `cwd`。 |
-| `env` | `Record<string, string>` | 合并到本次命令中的额外环境变量。 |
-| `session_id` | `string` | 在多次调用之间持久化 `cwd` 和 `env`（如 `"default"`）。 |
-| `timeout_ms` | `number` | 超时时间，单位毫秒（默认 `30000`，最大 `600000`）。 |
-| `shell` | `string` | 覆盖默认 Shell 可执行文件（默认取 `HOST_REPL_SHELL`、`$SHELL` 或平台默认值）。 |
-| `login` | `boolean` | 是否以登录 Shell（`-lc`）方式执行。当启动时环境变量继承成功时默认为 `false`。 |
-| `max_output_bytes` | `number` | stdout 与 stderr 各自的最大捕获字节数（默认 `65536`）。 |
-
-> **Windows PowerShell 说明**：在 Windows 上，`shell_exec` 会优先自动选用 `pwsh.exe`，并通过 UTF-8 `-EncodedCommand` 编码执行脚本，同时抑制 CLIXML 进度噪音。
+| `command` | `string`（必填） | Shell 执行这段命令或脚本。 |
+| `cwd` | `string` | 命令在该工作目录中执行（支持 `~`）。 |
+| `env` | `Record<string, string>` | Shell 将这些环境变量合并到命令环境中。 |
+| `session_id` | `string` | 服务端在该会话 ID 下跨调用保留 `cwd` 和 `env`。 |
+| `timeout_ms` | `number` | 服务端在超过该毫秒数后终止命令（默认 `30000`，上限 `600000`）。 |
+| `shell` | `string` | 服务端使用该 Shell 可执行文件运行命令。 |
+| `login` | `boolean` | 你将该值设为 `true` 时，Shell 加载登录配置文件。 |
+| `max_output_bytes` | `number` | 服务端将 stdout 和 stderr 的捕获上限各自限制为该字节数（默认 `65536`）。 |
 
 ### `shell_session_reset`
 
-重置指定有状态 Shell 会话保存的 `cwd` 与 `env`。传入 `session_id: "*"` 可清空所有 Shell 会话。
+`shell_session_reset` 清除指定 Shell 会话保存的 `cwd` 和 `env`。你传入 `session_id: "*"` 来清除全部 Shell 会话。
 
 ### `shell_bg_start`、`shell_bg_status`、`shell_bg_kill`
 
-管理长时间运行的后台进程（如开发服务器、watch 构建、测试套件）：
+- `shell_bg_start` 启动一个后台命令并返回 `job_id` 和 `pid`。
+- `shell_bg_status` 返回指定 `job_id` 的状态和近期输出；你省略 `job_id` 时，该工具列出全部后台任务。
+- `shell_bg_kill` 向指定后台任务发送 `SIGTERM`、`SIGKILL`、`SIGINT` 或 `SIGHUP` 信号。
 
-- `shell_bg_start`：在独立进程组中启动后台命令，返回 `job_id` 与 `pid`。
-- `shell_bg_status`：查看指定 `job_id` 的状态与最近输出（支持 `tail_bytes`，默认 `16384`）；省略 `job_id` 则列出全部受管后台任务。
-- `shell_bg_kill`：向任务所在进程组发送信号，默认 `SIGTERM`，支持 `SIGKILL`、`SIGINT`、`SIGHUP`。
-
-## 持久化 Node.js REPL
+## Node.js REPL
 
 ### `js_eval`
 
-在持久化的 `vm.Context` 中执行 JavaScript，完整提供 Node.js 内置能力（`require`、动态 `import()`、`fetch`、`fs`、`child_process`）、顶层 `await` 与控制台输出捕获。
+`js_eval` 在持久化 Node.js 会话中执行 JavaScript，支持顶层 `await`、`require`、动态 `import()` 和 `fetch`。
 
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
-| `code` | `string` *(必填)* | 要执行的 JavaScript 代码。 |
-| `session_id` | `string` | 持久化 REPL 上下文 ID（默认 `"default"`）。 |
-| `cwd` | `string` | 为本次调用及会话设置 `process.cwd()`、`__dirname` 和相对 `require()` 基准路径。 |
-| `timeout_ms` | `number` | 执行超时时间，单位毫秒（默认 `30000`，最大 `600000`）。 |
-| `max_output_bytes` | `number` | 返回值与控制台输出各自的最大字节数（默认 `65536`）。 |
+| `code` | `string`（必填） | REPL 执行这段 JavaScript 代码。 |
+| `session_id` | `string` | 服务端在该会话 ID 下持久化变量（默认 `"default"`）。 |
+| `cwd` | `string` | REPL 将 `process.cwd()` 和相对 `require()` 路径设置为该目录。 |
+| `timeout_ms` | `number` | 服务端在超过该毫秒数后中止执行（默认 `30000`，上限 `600000`）。 |
+| `max_output_bytes` | `number` | 服务端将返回值和控制台输出各自限制为该字节数（默认 `65536`）。 |
 
-使用技巧：
-- 使用 `globalThis.x = ...` 或隐式全局变量 `x = ...` 在多次调用间保留状态。
-- 最近一次表达式的求值结果保存在 `$_` 中。
-- 通过全局 `mcp` 对象发现并调用 [上游 MCP 工具](/zh/docs/upstream-mcp)。
+你通过 `globalThis.x = ...` 或直接赋值 `x = ...` 在多次调用之间保留变量。REPL 将上一次表达式的结果存入 `$_`。你通过全局 `mcp` 对象调用外部 MCP 服务（参见 [在 js_eval 中调用上游 MCP](/zh/docs/upstream-mcp)）。
 
 ### `js_reset`
 
-销毁并重建指定的持久化 JS REPL 上下文（传入 `session_id: "*"` 可清空全部上下文）。
+`js_reset` 清空并重建指定的 JS REPL 会话。你传入 `session_id: "*"` 来清空全部 JS 会话。
 
-## 运行状态检查
+## 宿主机状态
 
 ### `host_status`
 
-返回 Node.js 版本、平台/架构、主机名、当前用户、PID、运行时长、交互式 Shell 环境变量继承状态、活跃 Shell/JS 会话、运行中的后台任务以及已配置的上游 MCP 服务状态。
+`host_status` 返回宿主机系统信息、Node.js 版本、主机名、用户名、运行时长、活跃会话、后台任务以及已配置的上游 MCP 服务状态。

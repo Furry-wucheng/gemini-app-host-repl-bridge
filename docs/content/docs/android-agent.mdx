@@ -1,47 +1,42 @@
 ---
-title: Android & Go Agent
-description: Connect rooted Android devices or lightweight Linux hosts using the zero-dependency Go reverse-tunnel agent.
+title: Android Agent
+description: You connect a rooted Android phone to your Hub using a Magisk, KernelSU, or APatch module.
 ---
 
-`agent-go/` is a lightweight, zero-dependency static Go reverse-tunnel agent, packaged in `android/` as a **Magisk / KernelSU / APatch** module so rooted Android devices can join a Hub directly without Termux or Node.js.
+The `android/` module packages the Go agent (`agent-go/`) for rooted Android devices using Magisk, KernelSU, or APatch. The device joins your Hub without Termux or Node.js.
 
 ## Supported Tools
 
-- `shell_exec` (persistent `session_id` cwd/env, process-group timeout kill, output truncation)
-- `shell_session_reset`
-- `shell_bg_start`, `shell_bg_status`, `shell_bg_kill`
-- `host_status` (includes Android `getprop` device model, brand, version, and SDK level)
+The Android agent supports `shell_exec`, `shell_session_reset`, `shell_bg_start`, `shell_bg_status`, `shell_bg_kill`, and `host_status`. It does not support `js_eval` or `js_reset`.
 
-> `js_eval` and `js_reset` are intentionally omitted on Go agent nodes and return a clear error.
+## Build the Module Zip
 
-## Build the Magisk Module Zip
-
-Requires Go 1.22+ and `zip`:
+Your build machine requires Go 1.22+ and `zip`:
 
 ```bash
 ./android/build-magisk-zip.sh arm64   # or: arm, x86_64
 ```
 
-Output artifact: `dist/host-repl-agent-magisk-arm64.zip`.
+The script writes the zip archive to `dist/host-repl-agent-magisk-arm64.zip`.
 
-## Hub Configuration
+## Register the Node on Your Hub
 
-Add an `agent` entry to your Hub's `nodes.json` and send `SIGHUP` (or restart):
+You add an `agent` entry to your Hub's `nodes.json` and reload the Hub:
 
 ```json
 {
   "id": "phone",
   "type": "agent",
   "token": "replace-with-strong-random-token",
-  "description": "Rooted Android phone via native Go agent",
-  "tags": ["android", "arm64", "mobile"]
+  "description": "Rooted Android phone",
+  "tags": ["android", "arm64"]
 }
 ```
 
-## Install on Phone
+## Install on the Device
 
-1. Flash `dist/host-repl-agent-magisk-arm64.zip` in Magisk / KernelSU / APatch Manager.
-2. Edit `/data/adb/host-repl-agent/config.env` (created on first install):
+1. You flash `dist/host-repl-agent-magisk-arm64.zip` in Magisk, KernelSU, or APatch Manager.
+2. You edit `/data/adb/host-repl-agent/config.env`:
 
 ```dotenv
 HOST_REPL_HUB_URL=https://your-hub.example.com
@@ -49,4 +44,4 @@ HOST_REPL_NODE_TOKEN=replace-with-strong-random-token
 HOST_REPL_NODE_ID=phone
 ```
 
-3. Reboot, or tap the module's **Action** button in Magisk / KernelSU Manager to toggle the agent on or off immediately. Logs are written to `/data/adb/host-repl-agent/agent.log`.
+3. You reboot the phone or tap the module's **Action** button to start the agent immediately. The agent writes logs to `/data/adb/host-repl-agent/agent.log`.

@@ -1,29 +1,17 @@
 ---
 title: 概览
-description: 了解 Host REPL Bridge 的核心能力、工作原理以及适合你场景的部署模式。
+description: Host REPL Bridge 为 AI 助手提供宿主机 Shell、持久化 Node.js REPL 和多设备控制能力。
 ---
 
-**Host REPL Bridge** 是一个基于 Node.js 22+（TypeScript / ESM）的 MCP 服务端与本地回环 HTTP-to-stdio 桥接器，为 AI 助手（如 Gemini for Mac、Claude Desktop 或远程 MCP 客户端）提供稳定、非沙盒的宿主机能力：
+Host REPL Bridge 将 AI 助手连接到你的宿主机 Shell、持久化 Node.js REPL 以及外部 MCP 工具，并支持管理一台或多台设备。
 
-- **有状态宿主机 Shell 执行**（`shell_exec`、`shell_session_reset`、`shell_bg_*`）：自动继承交互式登录 Shell 环境变量，并在 Windows 上原生支持 PowerShell UTF-8。
-- **持久化 Node.js REPL**（`js_eval`、`js_reset`）：基于 `vm.Context`，支持 `require`、动态 `import()`、`fetch`、顶层 `await` 以及串行化的 `cwd` 隔离。
-- **在 `js_eval` 中组合上游 MCP 工具**：通过全局 `mcp` 对象按需连接任意 stdio 或 Streamable HTTP MCP 服务（含 OAuth 2.1 服务），工具目录磁盘缓存，不膨胀客户端工具列表。
-- **内置 OAuth 2.1 与多节点 Hub**：通过单一认证 HTTPS 入口和 Fleet Dashboard 控制面板，将工具调用路由到 macOS、Windows、Linux、纯 SSH 服务器及已 Root 的 Android 设备。
+## 选择你的使用场景
 
-## 架构模式
-
-根据你的客户端与网络环境选择合适的部署模式：
-
-| 模式 | 适用场景 | 入口命令 |
-| --- | --- | --- |
-| **本地回环桥接** | 运行在沙盒中的桌面端（如 Gemini for Mac）访问本机宿主环境 | `dist/cli/server.js` + `dist/cli/bridge.js` |
-| **直接 Stdio 模式** | 不经过沙盒、直接拉起本地 MCP 子进程的客户端 | `node dist/cli/server.js --stdio` |
-| **远程 OAuth 2.1 + Hub** | 从云端或远程 MCP 客户端安全访问一台或多台机器 | `dist/cli/server.js` 配合 `HOST_REPL_OAUTH_ENABLED=1` + `HOST_REPL_NODES_CONFIG` |
-| **Serverless CF Worker Hub** | 基于 Cloudflare Workers 免费版运行的零 VPS 多节点 Hub | `worker/`（`wrangler deploy`）+ `dist/cli/agent.js` |
-| **Go / Android Agent** | 无 Node.js 环境的极简 Linux 主机或已 Root 的 Android 手机 | `agent-go/` + `android/` Magisk/KernelSU 模块 |
-
-## 下一步
-
-- 初次使用？前往 [快速开始](/zh/docs/getting-started) 完成安装与本地自检。
-- 想在 JavaScript 里调用其他 MCP 服务？查看 [在 js_eval 中使用上游 MCP](/zh/docs/upstream-mcp)。
-- 需要管理多台设备？阅读 [多节点 Hub 与 Fleet UI](/zh/docs/multi-node-hub) 或 [Cloudflare Worker Hub](/zh/docs/cloudflare-worker)。
+| 目标 | 文档 |
+| --- | --- |
+| 你将本地桌面客户端连接到当前电脑。 | [快速开始](/zh/docs/getting-started) |
+| 你在 `js_eval` 的 JavaScript 中调用外部 MCP 服务。 | [在 js_eval 中调用上游 MCP](/zh/docs/upstream-mcp) |
+| 你通过 HTTPS 连接云端或远程 MCP 客户端。 | [远程访问与 OAuth 2.1](/zh/docs/oauth-remote) |
+| 你通过单个 MCP 入口控制多台机器。 | [多节点 Hub 与控制面板](/zh/docs/multi-node-hub) |
+| 你在 Cloudflare Workers 上托管多节点 Hub，无需自备 VPS。 | [Cloudflare Worker Hub](/zh/docs/cloudflare-worker) |
+| 你将已 Root 的 Android 手机接入你的 Hub。 | [Android Agent](/zh/docs/android-agent) |

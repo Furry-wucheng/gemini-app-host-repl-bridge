@@ -1,19 +1,13 @@
 ---
-title: 在 js_eval 中使用上游 MCP
-description: 在 JavaScript 中按需发现、认证并组合任意 stdio 或 HTTP MCP 服务，避免客户端工具列表膨胀。
+title: 在 js_eval 中调用上游 MCP
+description: 你通过 js_eval 内的全局 mcp 对象调用外部 stdio 或 HTTP MCP 服务。
 ---
 
-与其把几十个外部 MCP 工具直接注册到 AI 助手的上下文窗口中，Host REPL Bridge 选择在 `js_eval` 内暴露一个统一的全局 `mcp` 命名空间：
+Host REPL Bridge 通过 `js_eval` 内的全局 `mcp` 对象暴露外部 MCP 服务。你的 AI 助手无需在顶层上下文中加载大量外部工具定义。
 
-- **不占用顶层工具名额**：保持助手的工具列表精简高效。
-- **按需懒连接与空闲自动断开**：上游服务仅在实际调用时建立连接，并在超过 `idleTimeoutMs` 后自动关闭。
-- **工具目录磁盘缓存**：工具 Schema 缓存于 `~/.local/share/host-repl-mcp/cache/tools.json`。
-- **自动解包结果**：`structuredContent` 与 JSON 文本响应会直接解包为 JS 对象（原始响应保留在 `result.$raw`），`isError: true` 默认抛出异常。
-- **内置 OAuth 2.1 客户端**：支持远程 OAuth MCP 服务，自动拉起浏览器完成授权并持久化令牌。
+## 配置文件
 
-## 配置方式
-
-创建 `~/.local/share/host-repl-mcp/mcp-servers.json`（或通过 `HOST_REPL_MCP_CONFIG` 指定路径）：
+你创建 `~/.local/share/host-repl-mcp/mcp-servers.json`（或通过 `HOST_REPL_MCP_CONFIG` 指定路径）：
 
 ```json
 {
@@ -41,27 +35,26 @@ description: 在 JavaScript 中按需发现、认证并组合任意 stdio 或 HT
 }
 ```
 
-配置中的环境变量占位符（如 `${GITHUB_TOKEN}`）会从守护进程继承的 Shell 环境中展开。修改配置文件后，只需在 `js_eval` 中执行 `await mcp.reload()` 即可生效，无需重启服务。
+服务端从你的 Shell 环境中展开 `${VAR}` 占位符。你修改配置后在 `js_eval` 中运行 `await mcp.reload()`，服务端立即加载新配置且无需重启。
 
-## `js_eval` 中的 JavaScript API
+## 在 `js_eval` 中调用
 
-### 1. 发现服务与工具
+### 发现工具
 
 ```js
-// 查看已配置的服务、连接状态与 OAuth 授权状态
 mcp.status();
-
-// 在所有上游服务缓存/已发现的工具中搜索
 await mcp.search("issue");
-
-// 查看某个服务或特定工具的精简 TypeScript 签名
 await mcp.describe("github");
 await mcp.describe("github", "create_issue");
 ```
 
-### 2. 调用上游工具
+- `mcp.status()` 返回已配置的服务列表、连接状态和 OAuth 授权状态。
+- `await mcp.search(query?)` 在全部已配置服务中搜索工具名称与描述。
+- `await mcp.describe(server, tool?)` 返回指定服务或工具的 TypeScript 调用签名。
 
-服务名与工具名中的连字符 `-` 和点号 `.` 会自动转换为下划线 `_`：
+### 调用工具
+
+`mcp` 对象将服务名和工具名中的连字符与点号替换为下划线（`_`）：
 
 ```js
 const issues = await mcp.github.list_issues({
@@ -69,25 +62,28 @@ const issues = await mcp.github.list_issues({
   repo: "gemini-app-host-repl-bridge",
 });
 
-// 或者使用原始工具名并传入自定义选项
-const raw = await mcp.call("github", "list-issues", { owner: "org", repo: "repo" }, {
-  raw: true,
-  throwOnError: false,
-});
+const raw = await mcp.call(
+  "github",
+  "list-issues",
+  { owner: "org", repo: "repo" },
+  { raw: true, throwOnError: false },
+);
 ```
 
-### 3. OAuth 2.1 登录与连接管理
+每次调用将 JSON 响应自动解包为 JavaScript 对象，并将原始 MCP 响应挂载到 `result.$raw`。上游工具返回 `isError: true` 时，调用默认抛出异常。
 
-对于配置了 `"auth": "oauth"` 的上游服务：
+### 授权 OAuth 服务
+
+你对配置了 `"auth": "oauth"` 的服务运行 `await mcp.auth(server)`：
 
 ```js
 await mcp.auth("linear");
-// 返回 { authorized, authorization_url, browser_opened }
-// 在浏览器中完成授权（回调地址：http://127.0.0.1:18766/oauth/callback）
 ```
 
-其他生命周期辅助方法：
+该调用打开浏览器完成登录，并返回 `{ authorized, authorization_url, browser_opened }`。守护进程在 `http://127.0.0.1:18766/oauth/callback` 接收授权回调。
 
-- `await mcp.connect(server)` — 主动建立连接并刷新工具缓存。
-- `await mcp.disconnect(server)` — 断开当前活跃的上游连接。
-- `await mcp.reload()` — 从磁盘重新加载 `mcp-servers.json`。
+### 管理连接
+
+- `await mcp.connect(server)` 建立上游连接并刷新该服务的工具列表。
+- `await mcp.disconnect(server)` 关闭指定上游服务的连接。
+- `await mcp.reload()` 从磁盘重新加载 `mcp-servers.json`。
