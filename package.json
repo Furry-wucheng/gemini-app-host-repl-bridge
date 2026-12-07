@@ -9,7 +9,8 @@
   },
   "bin": {
     "host-repl-server": "./dist/cli/server.js",
-    "host-repl-bridge": "./dist/cli/bridge.js"
+    "host-repl-bridge": "./dist/cli/bridge.js",
+    "host-repl-agent": "./dist/cli/agent.js"
   },
   "scripts": {
     "dev": "tsx src/cli/server.ts",
@@ -22,7 +23,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
-    "lint:fix": "biome check --write ."
+    "lint:fix": "biome check --write .",
+    "agent": "tsx src/cli/agent.ts"
   },
   "keywords": [
     "gemini",

@@ -8,6 +8,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { InboundOAuthServer } from "../auth/oauth-server.js";
+import { NodeRegistry } from "../hub/registry.js";
 import { AuditLogger } from "../infra/audit.js";
 import { createBearerVerifier, readTokenOrThrow } from "../infra/auth.js";
 import { loadConfig } from "../infra/config.js";
@@ -58,6 +59,16 @@ const jsRepl = new JsReplRuntime({
   },
 });
 const auditLogger = new AuditLogger(config.stateDir, config.auditEnabled);
+const nodeRegistry = new NodeRegistry({
+  configPath: config.hub.nodesConfigPath,
+  hubMode: config.hub.hubMode,
+  localNodeId: config.hub.localNodeId,
+  localNodeDesc: config.hub.localNodeDesc,
+  localDefaultShell: shellRuntime.getStats().default_shell,
+  probeIntervalMs: config.hub.probeIntervalMs,
+  probeTimeoutMs: config.hub.probeTimeoutMs,
+  auditLogger,
+});
 
 const makeMcpServer = () =>
   createMcpServer({
@@ -69,6 +80,7 @@ const makeMcpServer = () =>
     shellEnvReady,
     getShellEnvStatus: () => ({ ...shellEnvStatus }),
     getUpstreamMcpStatus: () => upstreamMcp.status(),
+    nodeRegistry: nodeRegistry.enabled ? nodeRegistry : undefined,
   });
 
 if (stdioMode) {
@@ -77,6 +89,7 @@ if (stdioMode) {
   await server.connect(transport);
   process.stdin.on("close", () => {
     shellRuntime.cleanupAll();
+    void nodeRegistry.cleanupAll();
     upstreamMcp.closeAll().finally(() => process.exit(0));
   });
 } else {
@@ -128,6 +141,11 @@ if (stdioMode) {
     app.route("/", inboundOAuth.createRoutes());
   }
 
+  if (nodeRegistry.enabled) {
+    app.route("/", nodeRegistry.createRoutes());
+    nodeRegistry.startHealthProbes();
+  }
+
   app.get("/health", (c) =>
     c.json({
       ok: true,
@@ -139,6 +157,7 @@ if (stdioMode) {
       shell: shellRuntime.getStats(),
       jsRepl: jsRepl.getStats(),
       oauthServerEnabled: inboundOAuth.enabled,
+      hub: nodeRegistry.enabled ? nodeRegistry.getSummary() : { enabled: false },
       upstreamMcp: upstreamMcp.status(),
     }),
   );
@@ -272,6 +291,19 @@ if (stdioMode) {
     },
   );
 
+  if (nodeRegistry.enabled && nodeRegistry.configPath) {
+    process.on("SIGHUP", () => {
+      try {
+        const res = nodeRegistry.reload();
+        console.log(`[host-repl-mcp] SIGHUP nodes reload: ${JSON.stringify(res)}`);
+      } catch (err) {
+        console.error(
+          `[host-repl-mcp] SIGHUP nodes reload failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    });
+  }
+
   const shutdown = (sig: string) => {
     console.log(`[host-repl-mcp] shutting down (${sig})...`);
     for (const { transport } of sessions.values()) {
@@ -279,6 +311,7 @@ if (stdioMode) {
     }
     sessions.clear();
     shellRuntime.cleanupAll();
+    void nodeRegistry.cleanupAll();
     upstreamMcp.closeAll().catch(() => {});
     httpServer.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();

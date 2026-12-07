@@ -2,10 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 export interface AuditEntry {
-  tool: string;
-  args: Record<string, unknown>;
-  ok: boolean;
-  duration_ms: number;
+  event?: string;
+  node?: string;
+  [key: string]: unknown;
+  tool?: string;
+  args?: Record<string, unknown>;
+  ok?: boolean;
+  duration_ms?: number;
   error?: string;
 }
 

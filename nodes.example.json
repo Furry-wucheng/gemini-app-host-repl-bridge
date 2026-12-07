@@ -1,0 +1,56 @@
+{
+  "default_node": "hk",
+  "local_node": {
+    "id": "hk",
+    "description": "HK Hub server",
+    "tags": [
+      "hub",
+      "linux"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "mac",
+      "type": "agent",
+      "token": "replace-with-random-token-for-mac",
+      "description": "MacBook laptop (reverse-tunnel agent)",
+      "tags": [
+        "macos",
+        "laptop"
+      ]
+    },
+    {
+      "id": "win11",
+      "type": "agent",
+      "token": "replace-with-random-token-for-win11",
+      "description": "Home Windows 11 desktop (reverse-tunnel agent)",
+      "tags": [
+        "windows",
+        "desktop"
+      ]
+    },
+    {
+      "id": "lan-http",
+      "type": "http",
+      "url": "http://127.0.0.1:18766/mcp",
+      "token": "replace-with-upstream-bearer-token",
+      "description": "Direct Streamable HTTP host-repl upstream",
+      "tags": [
+        "http"
+      ]
+    },
+    {
+      "id": "orc",
+      "type": "ssh",
+      "target": "ubuntu@example.com",
+      "port": 22,
+      "identity_file": "/home/user/.ssh/id_ed25519",
+      "strict_host_key_checking": false,
+      "description": "Remote Linux server (SSH-only, no Node required)",
+      "tags": [
+        "linux",
+        "ssh"
+      ]
+    }
+  ]
+}

@@ -8,6 +8,12 @@ const positiveInt = (fallback: number) =>
     z.number().int().positive().catch(fallback),
   );
 
+const nonNegativeInt = (fallback: number) =>
+  z.preprocess(
+    (v) => (v === undefined || v === "" ? fallback : Number(v)),
+    z.number().int().nonnegative().catch(fallback),
+  );
+
 const EnvSchema = z.object({
   HOST_REPL_HOST: z.string().optional(),
   HOST_REPL_PORT: positiveInt(18766),
@@ -20,6 +26,12 @@ const EnvSchema = z.object({
   HOST_REPL_OAUTH_CLIENT_SECRET: z.string().optional(),
   HOST_REPL_OAUTH_REDIRECT_URIS: z.string().optional(),
   HOST_REPL_OAUTH_CLIENT_NAME: z.string().optional(),
+  HOST_REPL_NODES_CONFIG: z.string().optional(),
+  HOST_REPL_HUB_MODE: z.string().optional(),
+  HOST_REPL_LOCAL_NODE_ID: z.string().optional(),
+  HOST_REPL_LOCAL_NODE_DESC: z.string().optional(),
+  HOST_REPL_PROBE_INTERVAL_MS: nonNegativeInt(30_000),
+  HOST_REPL_PROBE_TIMEOUT_MS: positiveInt(4_000),
   HOST_REPL_DIR: z.string().optional(),
   HOST_REPL_MCP_CONFIG: z.string().optional(),
   HOST_REPL_URL: z.string().optional(),
@@ -66,6 +78,14 @@ export interface AppConfig {
       redirectUris: string[];
     };
   };
+  hub: {
+    nodesConfigPath?: string;
+    hubMode: boolean;
+    localNodeId?: string;
+    localNodeDesc?: string;
+    probeIntervalMs: number;
+    probeTimeoutMs: number;
+  };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -111,6 +131,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
                 .filter(Boolean),
             }
           : undefined,
+    },
+    hub: {
+      nodesConfigPath: parsed.HOST_REPL_NODES_CONFIG?.trim() || undefined,
+      hubMode: parsed.HOST_REPL_HUB_MODE === "1" || parsed.HOST_REPL_HUB_MODE === "true",
+      localNodeId: parsed.HOST_REPL_LOCAL_NODE_ID?.trim() || undefined,
+      localNodeDesc: parsed.HOST_REPL_LOCAL_NODE_DESC?.trim() || undefined,
+      probeIntervalMs: parsed.HOST_REPL_PROBE_INTERVAL_MS,
+      probeTimeoutMs: parsed.HOST_REPL_PROBE_TIMEOUT_MS,
     },
   };
 }

@@ -2,6 +2,7 @@ import os from "node:os";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import type { NodeRegistry } from "../hub/registry.js";
 import type { AuditLogger } from "../infra/audit.js";
 import type { JsReplRuntime } from "../runtime/js-repl.js";
 import type { ShellRuntime } from "../runtime/shell.js";
@@ -22,11 +23,13 @@ export interface McpServerDeps {
   shellEnvReady?: Promise<ShellEnvStatus> | null;
   getShellEnvStatus?: () => ShellEnvStatus;
   getUpstreamMcpStatus?: () => UpstreamServerStatus[];
+  nodeRegistry?: NodeRegistry;
 }
 
 function summarizeForAudit(name: string, args: Record<string, unknown>): Record<string, unknown> {
   if (name === "shell_exec" || name === "shell_bg_start") {
     return {
+      node: args.node ?? null,
       command: String(args.command ?? "").slice(0, 300),
       cwd: args.cwd ?? null,
       session_id: args.session_id ?? null,
@@ -34,6 +37,7 @@ function summarizeForAudit(name: string, args: Record<string, unknown>): Record<
   }
   if (name === "js_eval") {
     return {
+      node: args.node ?? null,
       code: String(args.code ?? "").slice(0, 300),
       session_id: args.session_id ?? "default",
       cwd: args.cwd ?? null,
@@ -49,7 +53,9 @@ function jsonToolResult(payload: unknown, isError = false): CallToolResult {
   };
 }
 
-export function createMcpServer(deps: McpServerDeps): McpServer {
+export function createLocalToolExecutor(
+  deps: Omit<McpServerDeps, "nodeRegistry">,
+): (toolName: string, args: Record<string, unknown>) => Promise<CallToolResult> {
   const {
     shellRuntime,
     jsRepl,
@@ -61,29 +67,85 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     getUpstreamMcpStatus,
   } = deps;
 
-  const server = new McpServer(SERVER_INFO, {
-    instructions:
-      "Unsandboxed host shell and persistent Node.js REPL with integrated upstream MCP tools. " +
-      "Inside js_eval, use the global `mcp` object (`mcp.status()`, `await mcp.search(query?)`, `await mcp.describe(server, tool?)`, `await mcp.<server>.<tool>(args)`, `await mcp.auth(server)`, `await mcp.reload()`). " +
-      "Upstream MCP servers are configured in ~/.local/share/host-repl-mcp/mcp-servers.json (or HOST_REPL_MCP_CONFIG).",
-  });
-
-  const runAudited = async <TArgs extends Record<string, unknown>>(
-    tool: string,
-    args: TArgs,
-    fn: () =>
-      | Promise<{ payload: unknown; isError?: boolean }>
-      | { payload: unknown; isError?: boolean },
-  ): Promise<CallToolResult> => {
+  return async (toolName: string, args: Record<string, unknown>): Promise<CallToolResult> => {
     const callStarted = Date.now();
     if (shellEnvReady) {
       await shellEnvReady;
     }
     try {
-      const { payload, isError = false } = await fn();
+      let payload: unknown;
+      let isError = false;
+
+      switch (toolName) {
+        case "shell_exec": {
+          const res = await shellRuntime.exec(
+            args as unknown as Parameters<ShellRuntime["exec"]>[0],
+          );
+          payload = res;
+          isError = !res.ok;
+          break;
+        }
+        case "shell_session_reset": {
+          const sid =
+            typeof args.session_id === "string" && args.session_id ? args.session_id : "default";
+          payload = shellRuntime.resetSession(sid);
+          break;
+        }
+        case "shell_bg_start": {
+          payload = shellRuntime.startBackground(
+            args as unknown as Parameters<ShellRuntime["startBackground"]>[0],
+          );
+          break;
+        }
+        case "shell_bg_status": {
+          payload = shellRuntime.getBackgroundStatus(
+            args as unknown as Parameters<ShellRuntime["getBackgroundStatus"]>[0],
+          );
+          break;
+        }
+        case "shell_bg_kill": {
+          payload = shellRuntime.killBackground(
+            args as unknown as Parameters<ShellRuntime["killBackground"]>[0],
+          );
+          break;
+        }
+        case "js_eval": {
+          const res = await jsRepl.eval(args as unknown as Parameters<JsReplRuntime["eval"]>[0]);
+          payload = res;
+          isError = !res.ok;
+          break;
+        }
+        case "js_reset": {
+          payload = jsRepl.reset(args as unknown as Parameters<JsReplRuntime["reset"]>[0]);
+          break;
+        }
+        case "host_status": {
+          payload = {
+            ok: true,
+            server: SERVER_INFO,
+            node_version: process.version,
+            platform: process.platform,
+            arch: process.arch,
+            hostname: os.hostname(),
+            user: os.userInfo().username,
+            home: os.homedir(),
+            pid: process.pid,
+            port,
+            uptime_ms: Date.now() - startedAt,
+            shell_env: getShellEnvStatus ? getShellEnvStatus() : null,
+            shell: shellRuntime.getStats(),
+            js_repl: jsRepl.getStats(),
+            upstream_mcp: getUpstreamMcpStatus ? getUpstreamMcpStatus() : [],
+          };
+          break;
+        }
+        default:
+          throw new Error(`Unknown tool: ${toolName}`);
+      }
+
       auditLogger?.write({
-        tool,
-        args: summarizeForAudit(tool, args),
+        tool: toolName,
+        args: summarizeForAudit(toolName, args),
         ok: !isError,
         duration_ms: Date.now() - callStarted,
       });
@@ -91,8 +153,8 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
       auditLogger?.write({
-        tool,
-        args: summarizeForAudit(tool, args),
+        tool: toolName,
+        args: summarizeForAudit(toolName, args),
         ok: false,
         error,
         duration_ms: Date.now() - callStarted,
@@ -100,6 +162,97 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
       return jsonToolResult({ ok: false, error }, true);
     }
   };
+}
+
+export function createMcpServer(deps: McpServerDeps): McpServer {
+  const { auditLogger, nodeRegistry } = deps;
+  const hubEnabled = Boolean(nodeRegistry?.enabled);
+  const executeLocal = createLocalToolExecutor(deps);
+
+  const server = new McpServer(SERVER_INFO, {
+    instructions:
+      "Unsandboxed host shell and persistent Node.js REPL with integrated upstream MCP tools. " +
+      "Inside js_eval, use the global `mcp` object (`mcp.status()`, `await mcp.search(query?)`, `await mcp.describe(server, tool?)`, `await mcp.<server>.<tool>(args)`, `await mcp.auth(server)`, `await mcp.reload()`). " +
+      "Upstream MCP servers are configured in ~/.local/share/host-repl-mcp/mcp-servers.json (or HOST_REPL_MCP_CONFIG)." +
+      (hubEnabled
+        ? " Multi-node Hub mode is active: call list_nodes to inspect available nodes and pass optional `node` on any tool to target a remote node."
+        : ""),
+  });
+
+  const executeTool = async (
+    toolName: string,
+    rawArgs: Record<string, unknown>,
+  ): Promise<CallToolResult> => {
+    if (hubEnabled && nodeRegistry) {
+      const requestedNode = typeof rawArgs.node === "string" ? rawArgs.node : undefined;
+      let targetNodeId: string;
+      try {
+        targetNodeId = nodeRegistry.resolveNodeId(requestedNode);
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        return jsonToolResult({ ok: false, error }, true);
+      }
+
+      const { node: _omitted, ...forwardArgs } = rawArgs;
+      if (!nodeRegistry.isLocalNode(targetNodeId)) {
+        const callStarted = Date.now();
+        try {
+          const result = await nodeRegistry.dispatch(targetNodeId, toolName, forwardArgs);
+          auditLogger?.write({
+            tool: toolName,
+            node: targetNodeId,
+            args: summarizeForAudit(toolName, rawArgs),
+            ok: !result.isError,
+            duration_ms: Date.now() - callStarted,
+          });
+          return result;
+        } catch (err) {
+          const error = err instanceof Error ? err.message : String(err);
+          auditLogger?.write({
+            tool: toolName,
+            node: targetNodeId,
+            args: summarizeForAudit(toolName, rawArgs),
+            ok: false,
+            error,
+            duration_ms: Date.now() - callStarted,
+          });
+          return jsonToolResult({ ok: false, node: targetNodeId, error }, true);
+        }
+      }
+      return executeLocal(toolName, forwardArgs);
+    }
+
+    return executeLocal(toolName, rawArgs);
+  };
+
+  const withNodeParam = <T extends Record<string, z.ZodTypeAny>>(schema: T) =>
+    hubEnabled
+      ? {
+          ...schema,
+          node: z
+            .string()
+            .optional()
+            .describe("Optional target node ID (call list_nodes to see available nodes)."),
+        }
+      : schema;
+
+  if (hubEnabled && nodeRegistry) {
+    server.registerTool(
+      "list_nodes",
+      {
+        description:
+          "List all configured nodes in this multi-node Hub (local, reverse-tunnel agents, HTTP upstreams, SSH servers) with online status, capabilities, and metadata.",
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+        inputSchema: {},
+      },
+      async () => jsonToolResult({ ok: true, ...nodeRegistry.listNodes() }),
+    );
+  }
 
   server.registerTool(
     "shell_exec",
@@ -112,7 +265,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
         idempotentHint: false,
         openWorldHint: true,
       },
-      inputSchema: {
+      inputSchema: withNodeParam({
         command: z.string().describe("Shell command or multi-line script to execute."),
         cwd: z
           .string()
@@ -148,13 +301,9 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           .int()
           .optional()
           .describe("Max bytes captured for stdout and stderr each (default 65536)."),
-      },
-    },
-    (args) =>
-      runAudited("shell_exec", args, async () => {
-        const payload = await shellRuntime.exec(args);
-        return { payload, isError: !payload.ok };
       }),
+    },
+    (args) => executeTool("shell_exec", args),
   );
 
   server.registerTool(
@@ -168,17 +317,14 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
         idempotentHint: true,
         openWorldHint: false,
       },
-      inputSchema: {
+      inputSchema: withNodeParam({
         session_id: z
           .string()
           .optional()
           .describe("Session ID to reset (default 'default'; use '*' for all sessions)."),
-      },
+      }),
     },
-    (args) =>
-      runAudited("shell_session_reset", args, () => ({
-        payload: shellRuntime.resetSession(args.session_id || "default"),
-      })),
+    (args) => executeTool("shell_session_reset", args),
   );
 
   server.registerTool(
@@ -192,7 +338,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
         idempotentHint: false,
         openWorldHint: true,
       },
-      inputSchema: {
+      inputSchema: withNodeParam({
         command: z.string().describe("Command to run in the background."),
         cwd: z.string().optional().describe("Optional working directory."),
         env: z.record(z.string()).optional().describe("Optional extra environment variables."),
@@ -207,12 +353,9 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           .describe(
             "Run as login shell (-lc). Defaults to false when startup shell environment snapshot is loaded, or true otherwise.",
           ),
-      },
+      }),
     },
-    (args) =>
-      runAudited("shell_bg_start", args, () => ({
-        payload: shellRuntime.startBackground(args),
-      })),
+    (args) => executeTool("shell_bg_start", args),
   );
 
   server.registerTool(
@@ -226,7 +369,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
         idempotentHint: true,
         openWorldHint: false,
       },
-      inputSchema: {
+      inputSchema: withNodeParam({
         job_id: z
           .string()
           .optional()
@@ -236,12 +379,9 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           .int()
           .optional()
           .describe("Max trailing bytes of stdout/stderr to return (default 16384)."),
-      },
+      }),
     },
-    (args) =>
-      runAudited("shell_bg_status", args, () => ({
-        payload: shellRuntime.getBackgroundStatus(args),
-      })),
+    (args) => executeTool("shell_bg_status", args),
   );
 
   server.registerTool(
@@ -255,18 +395,15 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
         idempotentHint: true,
         openWorldHint: false,
       },
-      inputSchema: {
+      inputSchema: withNodeParam({
         job_id: z.string().describe("Background job ID to terminate."),
         signal: z
           .enum(["SIGTERM", "SIGKILL", "SIGINT", "SIGHUP"])
           .optional()
           .describe("Signal to send (default SIGTERM)."),
-      },
+      }),
     },
-    (args) =>
-      runAudited("shell_bg_kill", args, () => ({
-        payload: shellRuntime.killBackground(args),
-      })),
+    (args) => executeTool("shell_bg_kill", args),
   );
 
   server.registerTool(
@@ -280,14 +417,14 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
         "(2) Call: `await mcp.<server>.<tool>(args, opts?)` (hyphens/dots sanitized to `_`) or `await mcp.call(server, rawTool, args, opts?)`; auto-unwraps `structuredContent` or JSON text (raw MCP result on `.$raw`; pass `{ raw: true, throwOnError: false }` to override; throws on `isError: true` by default). " +
         "(3) Manage/OAuth: `await mcp.auth(server)` (starts OAuth 2.1 browser flow & returns `{ authorized, authorization_url, browser_opened }`), `await mcp.connect(server)`, `await mcp.disconnect(server)`, `await mcp.reload()`. " +
         "Config file: `~/.local/share/host-repl-mcp/mcp-servers.json` (`{ mcpServers: { name: { command, args, env?, idleTimeoutMs? } | { url, headers?, auth?: 'oauth', idleTimeoutMs? } } }`), call `await mcp.reload()` after edits. " +
-        "Prefer js_eval over shell_exec for JSON/multi-file edits; `cwd` sets process.cwd(), __dirname, and relative require(); persist values via globalThis.x or bare x = ...; last result is in $_.",
+        "Prefer js_eval over shell_exec for JSON/multi-file edits; `cwd` sets process.cwd(), __dirname, and relative require(); persist values via globalThis.x or bare x = ...; last result is in `$_`.",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
         idempotentHint: false,
         openWorldHint: true,
       },
-      inputSchema: {
+      inputSchema: withNodeParam({
         code: z.string().describe("JavaScript code to evaluate."),
         session_id: z
           .string()
@@ -309,13 +446,9 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           .int()
           .optional()
           .describe("Max bytes returned for result and console output each (default 65536)."),
-      },
-    },
-    (args) =>
-      runAudited("js_eval", args, async () => {
-        const payload = await jsRepl.eval(args);
-        return { payload, isError: !payload.ok };
       }),
+    },
+    (args) => executeTool("js_eval", args),
   );
 
   server.registerTool(
@@ -329,17 +462,14 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
         idempotentHint: true,
         openWorldHint: false,
       },
-      inputSchema: {
+      inputSchema: withNodeParam({
         session_id: z
           .string()
           .optional()
           .describe("JS REPL session ID to reset (default 'default'; use '*' for all sessions)."),
-      },
+      }),
     },
-    (args) =>
-      runAudited("js_reset", args, () => ({
-        payload: jsRepl.reset(args),
-      })),
+    (args) => executeTool("js_reset", args),
   );
 
   server.registerTool(
@@ -353,28 +483,9 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
         idempotentHint: true,
         openWorldHint: false,
       },
-      inputSchema: {},
+      inputSchema: withNodeParam({}),
     },
-    () =>
-      runAudited("host_status", {}, () => ({
-        payload: {
-          ok: true,
-          server: SERVER_INFO,
-          node_version: process.version,
-          platform: process.platform,
-          arch: process.arch,
-          hostname: os.hostname(),
-          user: os.userInfo().username,
-          home: os.homedir(),
-          pid: process.pid,
-          port,
-          uptime_ms: Date.now() - startedAt,
-          shell_env: getShellEnvStatus ? getShellEnvStatus() : null,
-          shell: shellRuntime.getStats(),
-          js_repl: jsRepl.getStats(),
-          upstream_mcp: getUpstreamMcpStatus ? getUpstreamMcpStatus() : [],
-        },
-      })),
+    (args) => executeTool("host_status", args),
   );
 
   return server;
