@@ -306,9 +306,16 @@ export async function runAgentClient({
         const wsOutcome = await connectWebSocketOnce();
         if (stopped) break;
         if (!wsOutcome.opened && mode === "auto") {
-          console.log("[host-repl-agent] WebSocket endpoint unavailable, falling back to SSE transport...");
-          preferSseFallback = true;
-          await connectSseOnce();
+          console.log("[host-repl-agent] WebSocket handshake failed, trying SSE fallback...");
+          try {
+            preferSseFallback = true;
+            await connectSseOnce();
+          } catch (sseErr) {
+            if (/HTTP 404\b/.test(String(sseErr?.message || ""))) {
+              preferSseFallback = false;
+            }
+            throw sseErr;
+          }
         } else if (!wsOutcome.opened && wsOutcome.error) {
           throw wsOutcome.error;
         }
