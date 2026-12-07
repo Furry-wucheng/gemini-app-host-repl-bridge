@@ -1,66 +1,59 @@
 ---
 title: Core MCP Tools
-description: Reference for shell execution, background jobs, persistent Node.js REPL, and runtime status tools.
+description: Reference for shell execution, background jobs, Node.js REPL, and host status tools.
 ---
 
-Host REPL Bridge exposes 8 core MCP tools (plus `list_nodes` when Multi-Node Hub mode is enabled).
+Host REPL Bridge exposes 8 core MCP tools. Hub mode adds a 9th tool named `list_nodes`.
 
 ## Shell Tools
 
 ### `shell_exec`
 
-Execute an unsandboxed shell command or multi-line script on the host.
+`shell_exec` executes a shell command or script on the host.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `command` | `string` *(required)* | Shell command or script to run. |
-| `cwd` | `string` | Working directory (supports `~`). Updates the session `cwd` if `session_id` is set. |
-| `env` | `Record<string, string>` | Extra environment variables merged into the command. |
-| `session_id` | `string` | Persist `cwd` and `env` across calls (e.g. `"default"`). |
-| `timeout_ms` | `number` | Timeout in ms (default `30000`, max `600000`). |
-| `shell` | `string` | Override shell binary (default: `HOST_REPL_SHELL`, `$SHELL`, or platform default). |
-| `login` | `boolean` | Run as login shell (`-lc`). Defaults to `false` when startup shell env inheritance succeeded. |
-| `max_output_bytes` | `number` | Max bytes captured for stdout and stderr each (default `65536`). |
-
-> **Windows PowerShell note**: On Windows, `shell_exec` automatically prefers `pwsh.exe` when available and encodes PowerShell scripts via UTF-8 `-EncodedCommand` while suppressing CLIXML progress noise.
+| `command` | `string` (required) | The shell runs this command or script. |
+| `cwd` | `string` | The command runs in this working directory (supports `~`). |
+| `env` | `Record<string, string>` | The shell merges these variables into the command environment. |
+| `session_id` | `string` | The server persists `cwd` and `env` under this session ID across calls. |
+| `timeout_ms` | `number` | The server terminates the command after this duration (default `30000`, max `600000`). |
+| `shell` | `string` | The server executes the command with this shell binary. |
+| `login` | `boolean` | The shell loads login profiles when you set this value to `true`. |
+| `max_output_bytes` | `number` | The server caps stdout and stderr at this byte limit each (default `65536`). |
 
 ### `shell_session_reset`
 
-Reset a stateful shell session's saved `cwd` and `env`. Pass `session_id: "*"` to clear all shell sessions.
+`shell_session_reset` clears the saved `cwd` and `env` for a shell session. You pass `session_id: "*"` to clear all shell sessions.
 
 ### `shell_bg_start`, `shell_bg_status`, `shell_bg_kill`
 
-Manage long-running background processes (dev servers, watch builds, test suites):
+- `shell_bg_start` starts a background command and returns its `job_id` and `pid`.
+- `shell_bg_status` returns the status and recent output of one `job_id`, or lists all jobs when you omit `job_id`.
+- `shell_bg_kill` sends `SIGTERM`, `SIGKILL`, `SIGINT`, or `SIGHUP` to a background job.
 
-- `shell_bg_start`: Starts a detached process group and returns `job_id` and `pid`.
-- `shell_bg_status`: Inspects a specific `job_id` (with `tail_bytes`, default `16384`) or lists all tracked jobs when `job_id` is omitted.
-- `shell_bg_kill`: Sends `SIGTERM` (default), `SIGKILL`, `SIGINT`, or `SIGHUP` to the job's process group.
-
-## Persistent Node.js REPL
+## Node.js REPL
 
 ### `js_eval`
 
-Evaluates JavaScript inside a persistent `vm.Context` with full Node.js built-ins (`require`, dynamic `import()`, `fetch`, `fs`, `child_process`), top-level `await`, and console capture.
+`js_eval` evaluates JavaScript in a persistent Node.js session with top-level `await`, `require`, dynamic `import()`, and `fetch`.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `code` | `string` *(required)* | JavaScript code to evaluate. |
-| `session_id` | `string` | Persistent REPL context ID (default `"default"`). |
-| `cwd` | `string` | Sets `process.cwd()`, `__dirname`, and relative `require()` for the session. |
-| `timeout_ms` | `number` | Evaluation timeout in ms (default `30000`, max `600000`). |
-| `max_output_bytes` | `number` | Max bytes returned for result and console output each (default `65536`). |
+| `code` | `string` (required) | The REPL evaluates this JavaScript code. |
+| `session_id` | `string` | The server persists variables under this session ID (default `"default"`). |
+| `cwd` | `string` | The REPL sets `process.cwd()` and relative `require()` paths to this directory. |
+| `timeout_ms` | `number` | The server aborts evaluation after this duration (default `30000`, max `600000`). |
+| `max_output_bytes` | `number` | The server caps result and console output at this byte limit each (default `65536`). |
 
-Tips for `js_eval`:
-- Persist variables across turns using `globalThis.x = ...` or bare assignment `x = ...`.
-- The last evaluated expression is stored in `$_`.
-- Use the global `mcp` object to discover and call [Upstream MCP Tools](/en/docs/upstream-mcp).
+You store variables across calls with `globalThis.x = ...` or bare assignment `x = ...`. The REPL stores the previous expression result in `$_`. You access external MCP servers through the global `mcp` object (see [Upstream MCP in js_eval](/en/docs/upstream-mcp)).
 
 ### `js_reset`
 
-Clears and recreates a persistent JS REPL context (`session_id: "*"` clears all sessions).
+`js_reset` clears and recreates a JS REPL session. You pass `session_id: "*"` to clear all JS sessions.
 
-## Runtime Inspection
+## Host Status
 
 ### `host_status`
 
-Returns Node.js version, platform/arch, hostname, user, PID, uptime, interactive shell environment inheritance status, active shell/JS sessions, running background jobs, and configured upstream MCP servers.
+`host_status` returns the host OS, Node.js version, hostname, user, uptime, active sessions, background jobs, and configured upstream MCP servers.

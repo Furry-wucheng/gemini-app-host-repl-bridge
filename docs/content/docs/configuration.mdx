@@ -1,56 +1,56 @@
 ---
 title: Configuration Reference
-description: All environment variables, state directory files, and operational settings.
+description: Reference for environment variables and state directory files.
 ---
 
-## Server & Runtime Environment Variables
+## Server & Runtime
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `HOST_REPL_HOST` | `127.0.0.1` | Bind host for the HTTP server. |
-| `HOST_REPL_PORT` | `18766` | Bind port for the HTTP server. |
-| `HOST_REPL_DIR` | `~/.local/share/host-repl-mcp` | State directory for token, audit logs, OAuth state, and caches. |
-| `HOST_REPL_URL` | `http://127.0.0.1:<port>/mcp` | Target URL used by `dist/cli/bridge.js`. |
-| `HOST_REPL_MCP_CONFIG` | `<stateDir>/mcp-servers.json` | Upstream MCP servers configuration file. |
-| `HOST_REPL_SHELL` | `$SHELL` / platform default | Default shell binary for `shell_exec`. |
-| `HOST_REPL_DEFAULT_CWD` | User home directory | Default working directory. |
-| `HOST_REPL_DEFAULT_TIMEOUT_MS` | `30000` | Default `shell_exec` timeout (ms). |
-| `HOST_REPL_JS_TIMEOUT_MS` | `30000` | Default `js_eval` timeout (ms). |
-| `HOST_REPL_MAX_TIMEOUT_MS` | `600000` | Maximum allowed timeout (ms). |
-| `HOST_REPL_MAX_OUTPUT_BYTES` | `65536` | Default max stdout/stderr/REPL output bytes. |
-| `HOST_REPL_BG_BUFFER_BYTES` | `262144` | Ring buffer size per background job. |
-| `HOST_REPL_INHERIT_SHELL_ENV` | `1` | Set `0` to disable startup interactive login shell env capture. |
-| `HOST_REPL_SHELL_ENV_TIMEOUT_MS` | `10000` | Timeout for startup shell env capture. |
-| `HOST_REPL_AUDIT` | `1` | Set `0` to disable JSONL audit logging. |
+| `HOST_REPL_HOST` | `127.0.0.1` | The HTTP server binds to this host address. |
+| `HOST_REPL_PORT` | `18766` | The HTTP server listens on this port. |
+| `HOST_REPL_DIR` | `~/.local/share/host-repl-mcp` | The daemon stores tokens, logs, and caches in this directory. |
+| `HOST_REPL_URL` | `http://127.0.0.1:<port>/mcp` | The stdio bridge connects to this URL. |
+| `HOST_REPL_MCP_CONFIG` | `<stateDir>/mcp-servers.json` | The daemon reads upstream MCP server definitions from this file. |
+| `HOST_REPL_SHELL` | `$SHELL` or OS default | `shell_exec` uses this shell binary by default. |
+| `HOST_REPL_DEFAULT_CWD` | User home directory | Commands use this working directory by default. |
+| `HOST_REPL_DEFAULT_TIMEOUT_MS` | `30000` | `shell_exec` uses this default timeout in milliseconds. |
+| `HOST_REPL_JS_TIMEOUT_MS` | `30000` | `js_eval` uses this default timeout in milliseconds. |
+| `HOST_REPL_MAX_TIMEOUT_MS` | `600000` | The server enforces this maximum timeout in milliseconds. |
+| `HOST_REPL_MAX_OUTPUT_BYTES` | `65536` | The server caps command and REPL outputs at this byte limit. |
+| `HOST_REPL_BG_BUFFER_BYTES` | `262144` | Each background job retains this many bytes of recent output. |
+| `HOST_REPL_INHERIT_SHELL_ENV` | `1` | You set `0` to skip loading your interactive login shell environment at startup. |
+| `HOST_REPL_SHELL_ENV_TIMEOUT_MS` | `10000` | Startup shell environment capture uses this timeout in milliseconds. |
+| `HOST_REPL_AUDIT` | `1` | You set `0` to disable JSONL audit logging. |
 
-## OAuth 2.1 Environment Variables
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `HOST_REPL_OAUTH_ENABLED` | `0` | Set `1` or `true` to enable inbound OAuth 2.1 + Fleet UI. |
-| `HOST_REPL_OAUTH_PASSWORD` | *(generated/file)* | Password for OAuth consent & Fleet Dashboard login. |
-| `HOST_REPL_PUBLIC_URL` | *(inferred from Host)* | Public HTTPS base URL advertised in OAuth metadata. |
-| `HOST_REPL_OAUTH_TOKEN_TTL` | `3600` | Access token TTL in seconds. |
-| `HOST_REPL_OAUTH_REFRESH_TTL` | `2592000` | Refresh token TTL in seconds (30 days). |
-| `HOST_REPL_OAUTH_CLIENT_ID` | — | Optional static OAuth client ID. |
-| `HOST_REPL_OAUTH_CLIENT_SECRET` | — | Optional static OAuth client secret. |
-| `HOST_REPL_OAUTH_REDIRECT_URIS` | — | Comma-separated redirect URIs for static client. |
-| `HOST_REPL_OAUTH_CLIENT_NAME` | — | Display name for static client. |
-
-## Multi-Node Hub & Agent Variables
+## OAuth 2.1
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `HOST_REPL_NODES_CONFIG` | — | Path to `nodes.json` (enables Hub mode). |
-| `HOST_REPL_HUB_MODE` | `0` | Set `1` to enable Hub mode with local node only. |
-| `HOST_REPL_LOCAL_NODE_ID` | `local` | Node ID when using `HOST_REPL_HUB_MODE=1`. |
-| `HOST_REPL_LOCAL_NODE_DESC` | `Local host (<hostname>)` | Description for local node. |
-| `HOST_REPL_PROBE_INTERVAL_MS` | `30000` | Health probe interval for SSH/HTTP nodes (`0` disables). |
-| `HOST_REPL_PROBE_TIMEOUT_MS` | `4000` | Per-probe timeout (ms). |
-| `HOST_REPL_HUB_URL` | — | Hub base URL for `dist/cli/agent.js`. |
-| `HOST_REPL_NODE_TOKEN` | — | Per-node Bearer token for `dist/cli/agent.js`. |
-| `HOST_REPL_NODE_ID` | — | Optional explicit node ID header for `dist/cli/agent.js`. |
-| `HOST_REPL_AGENT_TRANSPORT` | `auto` | Agent transport: `auto`, `ws`, or `sse`. |
+| `HOST_REPL_OAUTH_ENABLED` | `0` | You set `1` to enable inbound OAuth 2.1 and the Fleet Dashboard. |
+| `HOST_REPL_OAUTH_PASSWORD` | Auto-generated file | The consent screen and Fleet Dashboard verify this password. |
+| `HOST_REPL_PUBLIC_URL` | Request host | OAuth metadata advertises this public HTTPS base URL. |
+| `HOST_REPL_OAUTH_TOKEN_TTL` | `3600` | Access tokens expire after this many seconds. |
+| `HOST_REPL_OAUTH_REFRESH_TTL` | `2592000` | Refresh tokens expire after this many seconds (30 days). |
+| `HOST_REPL_OAUTH_CLIENT_ID` | — | The server registers this static OAuth client ID. |
+| `HOST_REPL_OAUTH_CLIENT_SECRET` | — | The server requires this secret for the static OAuth client. |
+| `HOST_REPL_OAUTH_REDIRECT_URIS` | — | The server allows these comma-separated redirect URIs for the static client. |
+| `HOST_REPL_OAUTH_CLIENT_NAME` | — | The consent screen displays this name for the static client. |
+
+## Multi-Node Hub & Agent
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `HOST_REPL_NODES_CONFIG` | — | The Hub loads node definitions from this `nodes.json` file. |
+| `HOST_REPL_HUB_MODE` | `0` | You set `1` to enable Hub mode with the local node only. |
+| `HOST_REPL_LOCAL_NODE_ID` | `local` | Hub mode assigns this ID to the local node when `nodes.json` is absent. |
+| `HOST_REPL_LOCAL_NODE_DESC` | `Local host (<hostname>)` | Hub mode displays this description for the local node. |
+| `HOST_REPL_PROBE_INTERVAL_MS` | `30000` | The Hub probes SSH and HTTP nodes on this interval (`0` disables probes). |
+| `HOST_REPL_PROBE_TIMEOUT_MS` | `4000` | Each health probe times out after this duration in milliseconds. |
+| `HOST_REPL_HUB_URL` | — | `dist/cli/agent.js` connects to this Hub base URL. |
+| `HOST_REPL_NODE_TOKEN` | — | `dist/cli/agent.js` authenticates with this per-node Bearer token. |
+| `HOST_REPL_NODE_ID` | — | `dist/cli/agent.js` sends this explicit node ID header. |
+| `HOST_REPL_AGENT_TRANSPORT` | `auto` | `dist/cli/agent.js` uses `auto`, `ws`, or `sse` transport. |
 
 ## State Directory Layout
 
@@ -58,10 +58,10 @@ description: All environment variables, state directory files, and operational s
 ~/.local/share/host-repl-mcp/
 ├── token                 # Static Bearer token (0600)
 ├── mcp-servers.json      # Upstream MCP server definitions
-├── audit.jsonl           # JSONL tool & hub lifecycle audit log
-├── oauth-state.json      # Inbound OAuth 2.1 clients & tokens
-├── oauth-password        # Auto-generated OAuth password (if env unset)
+├── audit.jsonl           # Tool and Hub audit log
+├── oauth-state.json      # Inbound OAuth 2.1 clients and tokens
+├── oauth-password        # Auto-generated OAuth password
 ├── cache/
-│   └── tools.json        # Disk cache for upstream MCP tool schemas
-└── oauth/                # Per-server upstream OAuth 2.1 client tokens
+│   └── tools.json        # Cached upstream MCP tool schemas
+└── oauth/                # Per-server upstream OAuth tokens
 ```

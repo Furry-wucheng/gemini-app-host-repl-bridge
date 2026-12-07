@@ -1,18 +1,15 @@
 ---
 title: Cloudflare Worker Hub
-description: Run a serverless, zero-VPS multi-node Hub on Cloudflare Workers and SQLite Durable Objects.
+description: You host a multi-node Hub on Cloudflare Workers without managing a VPS.
 ---
 
-The `worker/` package runs a complete multi-node Hub on **Cloudflare Workers + SQLite-backed Durable Objects** — compatible with the **Cloudflare Workers Free** plan.
+The `worker/` directory deploys a multi-node Hub on the Cloudflare Workers Free plan. It serves OAuth 2.1, the `/mcp` endpoint, the Fleet Dashboard, and remote node routing without a VPS.
 
-## Why Use the Worker Hub?
+## Limitations
 
-- **Zero VPS required**: `HubDurableObject` serves OAuth 2.1, MCP Streamable HTTP (`/mcp`), Fleet Dashboard (`/`), and WebSocket agent routing (`/agent/ws`).
-- **WebSocket Hibernation**: Agents send `"ping"` every 30s and Cloudflare's edge replies `"pong"` via `setWebSocketAutoResponse` **without waking the Durable Object**, keeping idle duration near zero.
-- **Embedded SQLite Persistence**: OAuth clients, tokens, cached node metadata, UI sessions, and recent audit logs live in `ctx.storage.sql`.
-- **Supported node types**: `agent` (WebSocket) and `http` (Streamable HTTP upstream). `local_node` and `ssh` are automatically skipped on Workers.
+The Cloudflare Worker Hub supports `agent` and `http` nodes. It skips `local_node` and `ssh` entries.
 
-## Deploy
+## Deploy the Worker
 
 ```bash
 cd worker
@@ -22,19 +19,19 @@ npx wrangler deploy
 
 ## Configure Secrets
 
-1. **OAuth & Dashboard password** (required when `OAUTH_ENABLED=1`):
+1. You set the OAuth and Dashboard password:
 
 ```bash
 npx wrangler secret put OAUTH_PASSWORD
 ```
 
-2. **Nodes configuration** — choose either multi-node JSON (`NODES_CONFIG`) or single-node shortcut (`NODE_ID` + `NODE_TOKEN`):
+2. You configure your nodes with `NODES_CONFIG` (for multiple nodes) or with `NODE_ID` and `NODE_TOKEN` (for one node):
 
 ```bash
 npx wrangler secret put NODES_CONFIG
 ```
 
-Example JSON payload:
+Example JSON value:
 
 ```json
 {
@@ -51,15 +48,15 @@ Example JSON payload:
 }
 ```
 
-3. *(Optional)* **Static Bearer token** for direct `/mcp` clients without OAuth:
+3. You optionally set a static Bearer token for direct `/mcp` access:
 
 ```bash
 npx wrangler secret put HOST_REPL_TOKEN
 ```
 
-## Connect an Agent & MCP Client
+## Connect an Agent and Client
 
-On your Mac / Windows / Linux machine:
+You run the agent on your Mac, Windows, or Linux machine:
 
 ```bash
 HOST_REPL_NODE_ID=mac \
@@ -67,4 +64,4 @@ HOST_REPL_NODE_TOKEN="replace-with-strong-random-token" \
 node dist/cli/agent.js --connect https://host-repl-hub.<your-subdomain>.workers.dev
 ```
 
-Then add `https://host-repl-hub.<your-subdomain>.workers.dev/mcp` as a Remote MCP server in Gemini (OAuth 2.1 is discovered automatically).
+You add `https://host-repl-hub.<your-subdomain>.workers.dev/mcp` in your MCP client and complete the OAuth login with `OAUTH_PASSWORD`.

@@ -1,11 +1,11 @@
 ---
 title: 远程访问与 OAuth 2.1
-description: 通过内置 OAuth 2.1（RFC 9728 / 8414 / 7591 / PKCE S256）在 HTTPS 下安全暴露 Host REPL Bridge。
+description: 你通过带密码验证的 OAuth 2.1 在 HTTPS 上安全暴露 Host REPL Bridge。
 ---
 
-当你需要从云端或远程 MCP 客户端（例如 Gemini Custom Connectors）接入时，可以启用内置的入站 OAuth 2.1 服务端，并通过 Cloudflare Tunnel、Tailscale Funnel 或 Caddy/Nginx 等反向代理提供 HTTPS 访问。
+当云端或远程 MCP 客户端需要通过 HTTPS（例如 Cloudflare Tunnel、Tailscale Funnel 或反向代理）连接你的宿主机时，你启用内置的 OAuth 2.1 鉴权。
 
-## 快速启动
+## 启用 OAuth 2.1 启动服务端
 
 ```bash
 HOST_REPL_HOST=0.0.0.0 \
@@ -15,22 +15,15 @@ HOST_REPL_PUBLIC_URL="https://mcp.example.com" \
 node dist/cli/server.js
 ```
 
-> **安全警告**：切勿在未启用 HTTPS 或未设置强 `HOST_REPL_OAUTH_PASSWORD` 的情况下公网暴露本服务。批准一个 OAuth 客户端即相当于授予其非沙盒的宿主机 Shell 与 Node.js REPL 访问权限。
+> **安全警告**：你必须配合 HTTPS 和高强度 `HOST_REPL_OAUTH_PASSWORD` 使用远程模式。任何获得授权的 OAuth 客户端都拥有宿主机的完整 Shell 与 Node.js REPL 权限。
 
-## 支持的 OAuth 2.1 端点
+## 连接远程客户端
 
-| 端点 | 标准 | 用途 |
-| --- | --- | --- |
-| `GET /.well-known/oauth-protected-resource` | RFC 9728 | 受保护资源元数据（同时支持 `/mcp` 后缀路径） |
-| `GET /.well-known/oauth-authorization-server` | RFC 8414 | 授权服务器元数据 |
-| `POST /oauth/register` | RFC 7591 | 动态客户端注册（DCR） |
-| `GET / POST /oauth/authorize` | OAuth 2.1 | 带密码校验的授权确认页（支持 PKCE `S256`） |
-| `POST /oauth/token` | OAuth 2.1 | `authorization_code` 与支持令牌轮换的 `refresh_token` |
-| `POST /oauth/revoke` | RFC 7009 | 令牌吊销 |
+你在 MCP 客户端中填入服务器地址 `https://mcp.example.com/mcp`。客户端自动发现 OAuth 授权地址并在浏览器中打开授权页面，你输入 `HOST_REPL_OAUTH_PASSWORD` 完成授权。
 
-## 静态客户端预注册（可选）
+## 预注册静态客户端（可选）
 
-如果客户端不支持动态客户端注册（DCR），可通过环境变量预置静态客户端：
+如果你的客户端不支持动态客户端注册，你通过以下环境变量预注册静态客户端：
 
 ```bash
 HOST_REPL_OAUTH_CLIENT_ID="my-client"
@@ -39,10 +32,6 @@ HOST_REPL_OAUTH_REDIRECT_URIS="https://client.example.com/callback"
 HOST_REPL_OAUTH_CLIENT_NAME="My MCP Client"
 ```
 
-系统同时自动支持通配符回调地址（例如 `https://*.example.com/callback`）以及动态的 Google / `googleusercontent.com` 回调子域名。
+## 本地 Token 共存
 
-## 静态 Bearer Token 共存
-
-即使启用了 OAuth 2.1，位于 `~/.local/share/host-repl-mcp/token` 的本地静态 Bearer Token 依然有效，可供本地脚本和回环桥接器使用。未携带认证信息的 `/mcp` 请求会返回 `401` 及 `WWW-Authenticate: Bearer resource_metadata=...` 响应头，以便兼容规范的 MCP 客户端自动发现 OAuth 流程。
-
-OAuth 状态（已注册客户端与活跃令牌）持久化保存在 `~/.local/share/host-repl-mcp/oauth-state.json`。
+服务端在开启 OAuth 2.1 后依然接受 `~/.local/share/host-repl-mcp/token` 中的静态 Bearer Token。服务端将已注册客户端与令牌保存在 `~/.local/share/host-repl-mcp/oauth-state.json` 中。

@@ -1,29 +1,17 @@
 ---
 title: Overview
-description: What Host REPL Bridge is, how it works, and which deployment mode fits your setup.
+description: Host REPL Bridge gives AI assistants direct host shell access, a persistent Node.js REPL, and multi-device control.
 ---
 
-**Host REPL Bridge** is a Node.js 22+ (TypeScript / ESM) MCP server and loopback HTTP-to-stdio bridge that gives AI assistants (such as Gemini for Mac, Claude Desktop, or remote MCP clients) reliable, unsandboxed access to:
+Host REPL Bridge connects AI assistants to your host shell, a persistent Node.js REPL, and external MCP tools across one or more devices.
 
-- **Stateful host shell execution** (`shell_exec`, `shell_session_reset`, `shell_bg_*`) with interactive login shell environment inheritance and cross-platform Windows PowerShell UTF-8 support.
-- **A persistent Node.js REPL** (`js_eval`, `js_reset`) powered by `vm.Context` with `require`, dynamic `import()`, `fetch`, top-level `await`, and serialized `cwd` isolation.
-- **Composable upstream MCP tools inside `js_eval`** via the global `mcp` object — connect any stdio or Streamable HTTP MCP server (including OAuth 2.1 servers) lazily with disk-cached tool catalogs and zero extra top-level MCP tool clutter.
-- **Built-in OAuth 2.1 & Multi-Node Hub** — expose one authenticated HTTPS endpoint with a Fleet Dashboard UI and route tool calls across macOS, Windows, Linux, SSH-only servers, and rooted Android devices.
+## Choose Your Setup
 
-## Architecture Modes
-
-Choose the mode that matches how you run your assistant:
-
-| Mode | Best For | Entry Point |
-| --- | --- | --- |
-| **Local Loopback Bridge** | Sandboxed desktop apps (e.g. Gemini for Mac) talking to the local host | `dist/cli/server.js` + `dist/cli/bridge.js` |
-| **Direct Stdio** | Local MCP clients that spawn tools directly without a daemon | `node dist/cli/server.js --stdio` |
-| **Remote OAuth 2.1 + Hub** | Accessing one or more machines from cloud/remote MCP clients | `dist/cli/server.js` with `HOST_REPL_OAUTH_ENABLED=1` + `HOST_REPL_NODES_CONFIG` |
-| **Serverless CF Worker Hub** | Zero-VPS multi-node Hub on Cloudflare Workers Free plan | `worker/` (`wrangler deploy`) + `dist/cli/agent.js` |
-| **Go / Android Agent** | Rooted Android phones or minimal Linux hosts without Node.js | `agent-go/` + `android/` Magisk/KernelSU module |
-
-## Next Steps
-
-- New here? Start with [Getting Started](/en/docs/getting-started) to install and verify the local daemon.
-- Want to call other MCP servers from JavaScript? Read [Upstream MCP in js_eval](/en/docs/upstream-mcp).
-- Managing multiple devices? Jump to [Multi-Node Hub & Fleet UI](/en/docs/multi-node-hub) or [Cloudflare Worker Hub](/en/docs/cloudflare-worker).
+| Goal | Guide |
+| --- | --- |
+| You connect a local desktop client to this machine. | [Getting Started](/en/docs/getting-started) |
+| You call external MCP servers from JavaScript inside `js_eval`. | [Upstream MCP in js_eval](/en/docs/upstream-mcp) |
+| You connect a cloud or remote MCP client over HTTPS. | [Remote Access & OAuth 2.1](/en/docs/oauth-remote) |
+| You control multiple machines through one MCP endpoint. | [Multi-Node Hub & Fleet UI](/en/docs/multi-node-hub) |
+| You host a multi-node Hub on Cloudflare Workers without a VPS. | [Cloudflare Worker Hub](/en/docs/cloudflare-worker) |
+| You connect a rooted Android phone to your Hub. | [Android Agent](/en/docs/android-agent) |

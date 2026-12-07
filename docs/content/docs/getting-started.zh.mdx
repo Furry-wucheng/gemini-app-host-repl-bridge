@@ -1,16 +1,15 @@
 ---
 title: 快速开始
-description: 在 macOS、Linux 或 Windows 上安装 Host REPL Bridge 并接入你的 MCP 客户端。
+description: 你安装 Host REPL Bridge 并将其连接到你的 MCP 客户端。
 ---
 
 ## 环境要求
 
-- **Node.js 22+**（通过 `node -v` 确认）
-- **macOS、Linux 或 Windows**
+你的机器需要安装 Node.js 22 或更高版本。
 
-## macOS 一键安装（LaunchAgent）
+## macOS 一键安装
 
-安装脚本会自动构建 TypeScript 项目、在 `~/.local/share/host-repl-mcp/token` 生成随机 Bearer Token、注册监听 `127.0.0.1:18766` 的 `launchd` 用户服务，并运行端到端健康检查与 MCP 桥接自测：
+你克隆仓库并运行安装脚本：
 
 ```bash
 git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
@@ -18,13 +17,17 @@ cd gemini-app-host-repl-bridge
 bash scripts/install.sh
 ```
 
-如需卸载：
+安装脚本在 `~/.local/share/host-repl-mcp/token` 生成随机 Bearer Token，在 `127.0.0.1:18766` 注册后台服务，并验证连接状态。
+
+你运行卸载脚本来移除该后台服务：
 
 ```bash
 bash scripts/uninstall.sh
 ```
 
-## 手动构建（Linux / Windows / 自定义部署）
+## 手动构建（Linux、Windows 或自定义 macOS）
+
+你克隆仓库并构建项目：
 
 ```bash
 git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
@@ -33,9 +36,9 @@ npm ci
 npm run build
 ```
 
-### 方式 A：直接 Stdio 模式
+### 非沙盒 MCP 客户端
 
-如果你的 MCP 客户端本身不在沙盒中，可直接通过 stdio 启动：
+你的 MCP 客户端通过 stdio 直接启动服务端：
 
 ```json
 {
@@ -48,11 +51,9 @@ npm run build
 }
 ```
 
-### 方式 B：回环 HTTP 守护进程 + Stdio 桥接
+### 沙盒 MCP 客户端（例如 Gemini for Mac）
 
-如果你的 MCP 客户端将 stdio 子进程运行在沙盒内（例如 Gemini for Mac），请在沙盒外启动守护进程，并让客户端连接 `dist/cli/bridge.js`：
-
-1. 创建 Token 文件并启动守护进程：
+你在沙盒外创建 Token 文件并启动宿主机守护进程：
 
 ```bash
 mkdir -p ~/.local/share/host-repl-mcp
@@ -61,7 +62,7 @@ chmod 600 ~/.local/share/host-repl-mcp/token
 node dist/cli/server.js
 ```
 
-2. 在 MCP 客户端中注册 stdio 桥接器：
+你将 MCP 客户端指向 `dist/cli/bridge.js`：
 
 ```json
 {
@@ -76,10 +77,10 @@ node dist/cli/server.js
 
 ## 验证安装
 
-检查健康检查接口：
+你请求健康检查接口来验证守护进程状态：
 
 ```bash
 curl -s http://127.0.0.1:18766/health | jq
 ```
 
-正常情况下会返回 `"ok": true`、`"transport": "streamable-http"`、已继承的 `shellEnv` 状态以及当前活跃会话数。
+守护进程正常运行并返回 `"ok": true`。

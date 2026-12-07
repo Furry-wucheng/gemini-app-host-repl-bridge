@@ -1,13 +1,13 @@
 ---
-title: 多节点 Hub 与 Fleet UI
-description: 在单一 MCP 入口下统一编排 macOS、Windows、Linux、纯 SSH 服务器与 Android 设备。
+title: 多节点 Hub 与控制面板
+description: 你通过单个 MCP 入口统一控制 macOS、Windows、Linux、SSH 服务器和 Android 设备。
 ---
 
-多节点 Hub 模式可将单个 Host REPL Bridge 实例变成整个设备集群的中央控制平面。AI 助手只需连接**一个** MCP 端点，即可通过 `list_nodes` 查看所有节点，并在任意工具调用中传入 `node: "<id>"` 将命令路由到目标设备。
+多节点 Hub 模式通过单个 MCP 入口将工具调用路由到多台机器。你的 AI 助手调用 `list_nodes` 查看可用设备，并在任意工具调用中传入 `node: "<id>"` 来指定目标机器。
 
 ## 1. 创建 `nodes.json`
 
-可基于仓库根目录的 `nodes.example.json` 修改：
+你参考仓库根目录的 `nodes.example.json` 创建 `nodes.json`：
 
 ```json
 {
@@ -22,7 +22,7 @@ description: 在单一 MCP 入口下统一编排 macOS、Windows、Linux、纯 S
       "id": "mac",
       "type": "agent",
       "token": "replace-with-random-token-for-mac",
-      "description": "MacBook laptop (reverse-tunnel agent)",
+      "description": "MacBook laptop",
       "tags": ["macos", "laptop"]
     },
     {
@@ -30,7 +30,7 @@ description: 在单一 MCP 入口下统一编排 macOS、Windows、Linux、纯 S
       "type": "http",
       "url": "http://127.0.0.1:18766/mcp",
       "token": "replace-with-upstream-bearer-token",
-      "description": "Direct Streamable HTTP host-repl upstream",
+      "description": "Direct HTTP host-repl server",
       "tags": ["http"]
     },
     {
@@ -40,19 +40,21 @@ description: 在单一 MCP 入口下统一编排 macOS、Windows、Linux、纯 S
       "port": 22,
       "identity_file": "/home/user/.ssh/id_ed25519",
       "strict_host_key_checking": false,
-      "description": "Remote Linux server (SSH-only, no Node required)",
+      "description": "Remote Linux server (SSH-only)",
       "tags": ["linux", "ssh"]
     }
   ]
 }
 ```
 
-### 支持的节点类型
+### 节点类型
 
-- **`local`**：Hub 宿主机自身（支持全部 8 个工具）。设置 `"local_node": false` 可禁用本地节点。
-- **`agent`**：主动向外连接 Hub 的反向隧道 Agent —— 无需公网 IP 或开放入站端口，可直接穿透 NAT 与防火墙。
-- **`http`**：直接通过 MCP SDK 客户端连接的上游 Streamable HTTP Host REPL Bridge 实例。
-- **`ssh`**：免安装 Agent 的纯 SSH Linux/macOS 服务器（支持 `shell_exec`、`shell_session_reset` 和 `host_status`，自动加载登录 profile 并兼容 `~/.local/bin` PATH）。
+| 类型 | 支持的工具 | 连接方式 |
+| --- | --- | --- |
+| `local` | 全部 8 个核心工具 | Hub 在本机执行工具。你设置 `"local_node": false` 来禁用本机节点。 |
+| `agent` | 全部 8 个核心工具（Go Agent 不含 `js_*`） | 远端机器主动向 Hub 建立出站隧道，无需开放入站端口。 |
+| `http` | 全部 8 个核心工具 | Hub 直接连接远端的 Host REPL Bridge HTTP 接口。 |
+| `ssh` | `shell_exec`、`shell_session_reset`、`host_status` | Hub 通过 SSH 执行命令，目标机器无需安装 Node.js。 |
 
 ## 2. 启动 Hub
 
@@ -64,12 +66,11 @@ HOST_REPL_PUBLIC_URL="https://hub.example.com" \
 node dist/cli/server.js
 ```
 
-- **零停机热重载**：编辑 `nodes.json` 后执行 `kill -HUP <pid>`，即可增删节点而不影响未变更的在线 Agent。
-- **健康探测**：默认每 30 秒通过 TCP SSH Banner 探测 `ssh` 节点、通过 `GET /health` 探测 `http` 节点（可通过 `HOST_REPL_PROBE_INTERVAL_MS` 调整，设为 `0` 禁用）。
+你修改 `nodes.json` 后向 Hub 进程发送 `kill -HUP <pid>`，Hub 在不断开未受影响 Agent 连接的情况下重载节点配置。
 
-## 3. 连接反向隧道 Agent
+## 3. 连接远端 Agent
 
-在各台远程 macOS、Windows 或 Linux 设备上运行：
+你在每台 macOS、Windows 或 Linux 机器上运行 Agent 命令：
 
 ```bash
 HOST_REPL_NODE_ID=mac \
@@ -77,11 +78,8 @@ HOST_REPL_NODE_TOKEN="replace-with-random-token-for-mac" \
 node dist/cli/agent.js --connect https://hub.example.com
 ```
 
-Agent 默认使用 `--transport auto`：优先尝试 WebSocket（`/agent/ws`，适用于 Cloudflare Worker Hub），握手失败时自动回退到 SSE（`/agent/stream`，用于标准 Node.js Hub）。也可通过 `--transport ws` 或 `--transport sse` 显式指定传输协议。
+如果你需要指定传输协议，你传入 `--transport ws` 或 `--transport sse`。
 
-## Fleet Dashboard 控制面板
+## Fleet 控制面板
 
-启用 OAuth 2.1 后，在浏览器打开 `https://hub.example.com/` 并使用 `HOST_REPL_OAUTH_PASSWORD` 登录即可访问 **Fleet Dashboard**：
-
-- 实时查看节点列表、在线/离线状态、平台信息、延迟与能力集。
-- 通过 `/api/fleet` 查看脱敏后的近期审计日志流与集群状态概览。
+你在浏览器中打开 `https://hub.example.com/` 并使用 `HOST_REPL_OAUTH_PASSWORD` 登录。控制面板展示各节点的在线状态、元信息、探活延迟、工具能力以及近期审计日志。

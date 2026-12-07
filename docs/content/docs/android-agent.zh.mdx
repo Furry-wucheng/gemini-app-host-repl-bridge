@@ -1,47 +1,42 @@
 ---
-title: Android 与 Go Agent
-description: 使用零依赖 Go 反向隧道 Agent 接入已 Root 的 Android 设备或轻量级 Linux 主机。
+title: Android Agent
+description: 你通过 Magisk、KernelSU 或 APatch 模块将已 Root 的 Android 手机接入 Hub。
 ---
 
-`agent-go/` 是一个轻量级、零依赖的静态 Go 反向隧道 Agent，并在 `android/` 目录中打包为 **Magisk / KernelSU / APatch** 模块，使已 Root 的 Android 设备无需安装 Termux 或 Node.js 即可直接接入 Hub。
+`android/` 目录将 Go Agent（`agent-go/`）打包为 Magisk、KernelSU 或 APatch 模块。已 Root 的 Android 设备无需安装 Termux 或 Node.js 即可接入你的 Hub。
 
 ## 支持的工具
 
-- `shell_exec`（支持持久化 `session_id` 的 cwd/env、进程组超时强杀、输出截断）
-- `shell_session_reset`
-- `shell_bg_start`、`shell_bg_status`、`shell_bg_kill`
-- `host_status`（自动附带 Android `getprop` 设备型号、品牌、系统版本与 SDK 级别）
+Android Agent 支持 `shell_exec`、`shell_session_reset`、`shell_bg_start`、`shell_bg_status`、`shell_bg_kill` 和 `host_status`。该 Agent 不支持 `js_eval` 和 `js_reset`。
 
-> Go Agent 节点不提供 `js_eval` 和 `js_reset`，调用时会返回明确提示错误。
+## 构建模块安装包
 
-## 构建 Magisk 模块包
-
-需要 Go 1.22+ 和 `zip`：
+你的构建机器需要安装 Go 1.22+ 和 `zip`：
 
 ```bash
-./android/build-magisk-zip.sh arm64   # 或：arm, x86_64
+./android/build-magisk-zip.sh arm64   # 或：arm、x86_64
 ```
 
-构建产物位于：`dist/host-repl-agent-magisk-arm64.zip`。
+构建脚本将压缩包输出到 `dist/host-repl-agent-magisk-arm64.zip`。
 
-## Hub 端配置
+## 在 Hub 注册节点
 
-在 Hub 的 `nodes.json` 中添加一条 `agent` 记录并发送 `SIGHUP`（或重启 Hub）：
+你在 Hub 的 `nodes.json` 中添加 `agent` 节点并重载 Hub：
 
 ```json
 {
   "id": "phone",
   "type": "agent",
   "token": "replace-with-strong-random-token",
-  "description": "Rooted Android phone via native Go agent",
-  "tags": ["android", "arm64", "mobile"]
+  "description": "Rooted Android phone",
+  "tags": ["android", "arm64"]
 }
 ```
 
-## 在手机上安装
+## 安装到手机
 
-1. 在 Magisk / KernelSU / APatch 管理器中刷入 `dist/host-repl-agent-magisk-arm64.zip`。
-2. 编辑 `/data/adb/host-repl-agent/config.env`（首次安装时自动生成）：
+1. 你在 Magisk、KernelSU 或 APatch 管理器中刷入 `dist/host-repl-agent-magisk-arm64.zip`。
+2. 你编辑 `/data/adb/host-repl-agent/config.env`：
 
 ```dotenv
 HOST_REPL_HUB_URL=https://your-hub.example.com
@@ -49,4 +44,4 @@ HOST_REPL_NODE_TOKEN=replace-with-strong-random-token
 HOST_REPL_NODE_ID=phone
 ```
 
-3. 重启手机，或在 Magisk / KernelSU 管理器中直接点击模块的 **Action** 按钮立即启停 Agent。日志输出位于 `/data/adb/host-repl-agent/agent.log`。
+3. 你重启手机或在管理器中点击该模块的 **Action** 按钮来立即启动 Agent。Agent 将运行日志写入 `/data/adb/host-repl-agent/agent.log`。

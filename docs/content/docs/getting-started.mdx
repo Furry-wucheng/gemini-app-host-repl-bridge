@@ -1,16 +1,15 @@
 ---
 title: Getting Started
-description: Install Host REPL Bridge on macOS, Linux, or Windows and connect your MCP client.
+description: You install Host REPL Bridge and connect it to your MCP client.
 ---
 
-## Prerequisites
+## Requirements
 
-- **Node.js 22+** (`node -v`)
-- **macOS, Linux, or Windows**
+Your machine requires Node.js 22 or newer.
 
-## Quick Install on macOS (LaunchAgent)
+## macOS Quick Install
 
-The installer builds the TypeScript project, generates a random Bearer token in `~/.local/share/host-repl-mcp/token`, installs a `launchd` user agent on `127.0.0.1:18766`, and runs an end-to-end health + MCP bridge self-test:
+You clone the repository and run the install script:
 
 ```bash
 git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
@@ -18,13 +17,17 @@ cd gemini-app-host-repl-bridge
 bash scripts/install.sh
 ```
 
-To uninstall later:
+The script generates a Bearer token in `~/.local/share/host-repl-mcp/token`, registers a background service on `127.0.0.1:18766`, and verifies the connection.
+
+You run the uninstall script to remove the service:
 
 ```bash
 bash scripts/uninstall.sh
 ```
 
-## Manual Build (Linux / Windows / Custom Setup)
+## Manual Setup (Linux, Windows, or Custom macOS)
+
+You clone the repository and build the project:
 
 ```bash
 git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
@@ -33,9 +36,9 @@ npm ci
 npm run build
 ```
 
-### Option A: Direct Stdio Mode
+### Non-Sandboxed MCP Clients
 
-If your MCP client launches stdio servers directly without a sandbox:
+Your MCP client launches the server directly over stdio:
 
 ```json
 {
@@ -48,11 +51,9 @@ If your MCP client launches stdio servers directly without a sandbox:
 }
 ```
 
-### Option B: Loopback HTTP Daemon + Stdio Bridge
+### Sandboxed MCP Clients (e.g., Gemini for Mac)
 
-If your MCP client runs stdio servers inside a sandbox (such as Gemini for Mac), run the daemon outside the sandbox and point the client at `dist/cli/bridge.js`:
-
-1. Create a token file and start the daemon:
+You create a token file and start the host daemon outside the sandbox:
 
 ```bash
 mkdir -p ~/.local/share/host-repl-mcp
@@ -61,7 +62,7 @@ chmod 600 ~/.local/share/host-repl-mcp/token
 node dist/cli/server.js
 ```
 
-2. Register the stdio bridge in your MCP client:
+You point your MCP client to `dist/cli/bridge.js`:
 
 ```json
 {
@@ -74,12 +75,12 @@ node dist/cli/server.js
 }
 ```
 
-## Verify the Installation
+## Verification
 
-Check the health endpoint:
+You query the health endpoint to verify the running daemon:
 
 ```bash
 curl -s http://127.0.0.1:18766/health | jq
 ```
 
-You should see `"ok": true`, `"transport": "streamable-http"`, inherited `shellEnv` details, and empty active session counts.
+The daemon returns `"ok": true` when it accepts connections.
