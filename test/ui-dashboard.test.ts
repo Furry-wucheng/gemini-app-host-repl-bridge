@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { InboundOAuthServer } from "../src/auth/oauth-server.js";
 import { AuditLogger } from "../src/infra/audit.js";
+import { AuditFeed } from "../src/ui/audit-feed.js";
 import { FleetDashboardUI, redactString, sanitizeValue } from "../src/ui/dashboard.js";
 
 describe("FleetDashboardUI", () => {
@@ -111,5 +112,81 @@ describe("FleetDashboardUI", () => {
 
     const afterLogout = await app.request("/api/fleet", { headers: { Cookie: cookiePair } });
     expect(afterLogout.status).toBe(401);
+  });
+});
+
+describe("records of one machine", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-feed-test-"));
+  const log = path.join(tmpDir, "audit.jsonl");
+  afterAll(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const at = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString();
+  const line = (n: number, node?: string) =>
+    `${JSON.stringify({ ts: at(n), tool: "shell_exec", node, args: { command: `run ${n}` } })}\n`;
+  const runs = (feed: AuditFeed, machine?: string[]) => {
+    feed.catchUp();
+    return feed
+      .list(machine)
+      .map((e) => Number(/\d+/.exec(JSON.stringify(e).split("run ")[1] || "")));
+  };
+
+  it("stay within reach when another machine is busy", () => {
+    fs.writeFileSync(log, line(1, "quiet") + line(2));
+    const feed = new AuditFeed(log, (v) => v, 3);
+    expect(runs(feed)).toEqual([2, 1]);
+
+    for (let n = 3; n < 20; n++) fs.appendFileSync(log, line(n, "busy"));
+    expect(runs(feed)).toEqual([19, 18, 17]);
+    expect(runs(feed, ["quiet"])).toEqual([19, 18, 17, 1]);
+    expect(runs(feed, ["busy"])).toEqual([19, 18, 17]);
+    expect(runs(feed, ["local", ""])).toEqual([19, 18, 17, 2]);
+    expect(feed.lastUsed(["quiet"])).toBe(at(1));
+    expect(feed.lastUsed(["local", ""])).toBe(at(2));
+    expect(feed.lastUsed(["never"])).toBeNull();
+  });
+
+  it("are read once each, a line at a time, and again when the log is replaced", () => {
+    fs.writeFileSync(log, line(1));
+    const feed = new AuditFeed(log, (v) => v, 10);
+    const half = line(2);
+    fs.appendFileSync(log, half.slice(0, 20));
+    expect(runs(feed)).toEqual([1]);
+    fs.appendFileSync(log, half.slice(20));
+    expect(runs(feed)).toEqual([2, 1]);
+    expect(runs(feed)).toEqual([2, 1]);
+
+    fs.writeFileSync(log, line(7));
+    expect(runs(feed)).toEqual([7]);
+    fs.rmSync(log);
+    expect(runs(feed)).toEqual([]);
+  });
+
+  it("come from the end of a large log", () => {
+    const filler = `${JSON.stringify({ ts: at(0), event: "x".repeat(1000) })}\n`;
+    fs.writeFileSync(log, line(1, "old") + filler.repeat(2200) + line(2, "new"));
+    const feed = new AuditFeed(log, (v) => v, 2);
+    feed.catchUp();
+    expect(feed.lastUsed(["new"])).toBe(at(2));
+    expect(feed.lastUsed(["old"])).toBeNull();
+  });
+
+  it("are what /api/fleet?node= adds", async () => {
+    fs.writeFileSync(log, line(1));
+    for (let n = 2; n < 60; n++) fs.appendFileSync(log, line(n, "elsewhere"));
+    const ui = new FleetDashboardUI({
+      auditLogger: new AuditLogger(tmpDir, true),
+      isAuthorized: () => true,
+    });
+    const ask = async (query: string) => {
+      const res = await ui.createRoutes().request(`/api/fleet${query}`);
+      return (await res.json()) as { nodes: { last_used_at: string }[]; audit: { ts: string }[] };
+    };
+    const all = await ask("");
+    expect(all.audit).toHaveLength(50);
+    expect(all.nodes[0]?.last_used_at).toBe(at(1));
+    const one = await ask("?node=local");
+    expect(one.audit).toHaveLength(51);
+    expect(one.audit.at(-1)?.ts).toBe(at(1));
+    expect((await ask("?node=nobody")).audit).toHaveLength(50);
   });
 });

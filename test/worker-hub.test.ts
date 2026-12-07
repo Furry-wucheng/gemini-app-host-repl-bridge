@@ -453,4 +453,72 @@ describe("Cloudflare Worker Hub (HubCore)", () => {
     );
     expect(revokedCheck.status).toBe(401);
   });
+
+  it("keeps each machine's records when another one is busy", async () => {
+    const ctx = createMockCtx();
+    const hub = new HubCore(ctx, {
+      HOST_REPL_TOKEN: "static-admin-token",
+      NODES_CONFIG: JSON.stringify({
+        default_node: "busy",
+        nodes: ["busy", "quiet", "idle"].map((id) => ({ id, type: "agent", token: id })),
+      }),
+    });
+    const fleet = async (query = "") => {
+      const res = await hub.fetch(
+        new Request(`https://hub.example.workers.dev/api/fleet${query}`, {
+          headers: { Authorization: "Bearer static-admin-token" },
+        }),
+      );
+      return (await res.json()) as {
+        nodes: { id: string; last_used_at: string | null }[];
+        audit: { node?: string; args?: { n: number } }[];
+      };
+    };
+    const run = (node: string, n: number) =>
+      hub.writeAudit({ tool: "shell_exec", node, args: { n }, ok: true });
+
+    for (let n = 1; n <= 60; n++) run("quiet", n);
+    for (let n = 1; n <= 60; n++) run("gone", n);
+    for (let n = 1; n <= 880; n++) run("busy", n);
+
+    const all = await fleet();
+    expect(all.audit).toHaveLength(50);
+    expect(all.audit[0]?.args?.n).toBe(880);
+    const used = Object.fromEntries(all.nodes.map((n) => [n.id, n.last_used_at]));
+    expect(used.quiet).toMatch(/^\d{4}-/);
+    expect(used.idle).toBeNull();
+
+    const quiet = (await fleet("?node=quiet")).audit.filter((e) => e.node === "quiet");
+    expect(quiet.map((e) => e.args?.n)).toEqual(Array.from({ length: 50 }, (_, i) => 60 - i));
+    expect((await fleet("?node=idle")).audit).toHaveLength(50);
+
+    const [{ rows }] = ctx.storage.sql.exec("SELECT COUNT(*) AS rows FROM audit_log").toArray() as [
+      { rows: number },
+    ];
+    expect(rows).toBeLessThanOrEqual(500 + 50 * 4);
+
+    run("idle", 1);
+    expect((await fleet()).nodes.find((n) => n.id === "idle")?.last_used_at).toMatch(/^\d{4}-/);
+  });
+
+  it("records a failed call to the default machine under its name", async () => {
+    const hub = new HubCore(createMockCtx(), {
+      HOST_REPL_TOKEN: "static-admin-token",
+      NODE_ID: "mac",
+      NODE_TOKEN: "secret",
+    });
+    await hub.fetch(
+      new Request("https://hub.example.workers.dev/mcp", {
+        method: "POST",
+        headers: { Authorization: "Bearer static-admin-token", "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "shell_exec", arguments: { command: "whoami" } },
+        }),
+      }),
+    );
+    expect(hub.getRecentAudit(1)[0]).toMatchObject({ node: "mac", ok: false });
+  });
 });

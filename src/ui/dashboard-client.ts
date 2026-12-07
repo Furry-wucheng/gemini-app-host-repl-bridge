@@ -15,6 +15,7 @@ export const DASHBOARD_CLIENT = String.raw`
     (navigator.languages || []).find(function (l) { return l.toLowerCase().split("-")[0] === boot.lang; }) ||
     (zh ? "zh-CN" : "en");
   var POLL_MS = 5000;
+  var RECENT = 50;
 
   var data = boot.initial || null;
   var loadedAt = data ? Date.now() : 0;
@@ -22,6 +23,8 @@ export const DASHBOARD_CLIENT = String.raw`
   var failing = false;
   var paused = false;
   var busy = false;
+  var askedFor = "";
+  var seenTo = Infinity;
   var filter = readHash();
 
   /* ---------- small helpers ---------- */
@@ -135,7 +138,7 @@ export const DASHBOARD_CLIENT = String.raw`
       var asked = e.node || args.node;
       var r = { at: new Date(e.ts), tool: e.tool || "", event: e.event || "", error: e.error ? String(e.error) : "", ms: e.duration_ms, cwd: args.cwd, session: args.session_id };
       if (r.tool) {
-        r.machine = asked && (e.node || nodeById(asked)) ? asked : localId();
+        r.machine = asked && (e.node || nodeById(asked)) ? asked : r.tool === "list_nodes" ? "" : localId();
         r.text = args.command || args.code || "";
         r.code = Boolean(args.code);
         if (!r.text) {
@@ -157,6 +160,11 @@ export const DASHBOARD_CLIENT = String.raw`
   }
   var entries = data ? readEntries() : [];
 
+  /* When a machine was last used, in ms; 0 if the hub does not know. */
+  function usedAt(n) {
+    var run = entries.find(function (r) { return r.tool && r.machine === n.id; });
+    return Math.max(run ? +run.at : 0, Date.parse(n.last_used_at) || 0);
+  }
   function problemOf(n) {
     var e = String(n.probe_error || "");
     if (/time?d? ?-?out/i.test(e)) return t("problem_timeout");
@@ -167,8 +175,8 @@ export const DASHBOARD_CLIENT = String.raw`
   }
   function statusOf(n) {
     if (n.online) {
-      var run = entries.find(function (r) { return r.tool && r.machine === n.id; });
-      return run ? t("status_used", { time: ago(run.at) }) : t("status_online");
+      var at = usedAt(n);
+      return at ? t("status_used", { time: ago(at) }) : t("status_online");
     }
     var left = entries.find(function (r) { return r.event === "agent_disconnected" && r.machine === n.id; });
     return problemOf(n) || (left ? t("status_disconnected", { time: ago(left.at) }) : t("status_offline"));
@@ -181,6 +189,7 @@ export const DASHBOARD_CLIENT = String.raw`
     return { machine: p.get("machine") || "", q: p.get("q") || "", tool: p.get("tool") || "", failed: p.get("failed") === "1" };
   }
   function setFilter(change) {
+    var ask = change.machine && change.machine !== filter.machine;
     Object.assign(filter, change);
     var p = new URLSearchParams();
     if (filter.machine) p.set("machine", filter.machine);
@@ -190,6 +199,7 @@ export const DASHBOARD_CLIENT = String.raw`
     var hash = p.toString();
     history.replaceState(null, "", location.pathname + location.search + (hash ? "#" + hash : ""));
     render();
+    if (ask) load();
   }
   function clearFilters() { $("q").value = ""; setFilter({ machine: "", q: "", tool: "", failed: false }); }
 
@@ -199,7 +209,8 @@ export const DASHBOARD_CLIENT = String.raw`
   }
   function visible() {
     var words = filter.q.toLowerCase().split(/\s+/).filter(Boolean);
-    return entries.filter(function (r) {
+    /* The older records of a machine that was looked at are not part of the latest ones of all. */
+    return (filter.machine ? entries : entries.slice(0, RECENT)).filter(function (r) {
       if (filter.machine && r.machine !== filter.machine) return false;
       if (filter.tool && r.tool !== filter.tool) return false;
       if (filter.failed && !r.bad) return false;
@@ -253,8 +264,9 @@ export const DASHBOARD_CLIENT = String.raw`
       if (!off.length) head = count("headline_all", all.length, v);
       else if (off.length === all.length) head = count("headline_none", all.length, v);
       else head = count("headline_some", off.length, v);
-      var run = entries.find(function (r) { return r.tool; });
-      sub = (run ? t("last_used", { time: ago(run.at), name: run.machine }) : t("last_used_never")) + (zh ? "" : " ") + t("machines_hint");
+      var run = entries.find(function (r) { return r.tool && r.machine; });
+      var late = run ? { id: run.machine, at: +run.at } : all.map(function (n) { return { id: n.id, at: usedAt(n) }; }).sort(function (a, b) { return b.at - a.at; })[0];
+      sub = (late.at ? t("last_used", { time: ago(late.at), name: late.id }) : t("last_used_never")) + (zh ? "" : " ") + t("machines_hint");
     }
     setText($("headline"), head);
     setText($("sub"), sub);
@@ -296,14 +308,12 @@ export const DASHBOARD_CLIENT = String.raw`
 
   var devices = new Map();
 
-  function makeDevice(n, kind) {
-    var b = button(null, function () { setFilter({ machine: filter.machine === n.id ? "" : n.id }); if (filter.machine) reveal(); }, "dev");
-    var art = el("span", "art " + kind);
+  function makeArt(kind) {
+    var art = el("span", "art " + kind), glass = null;
     art.setAttribute("aria-hidden", "true");
-    var glass = null;
-    if (kind === "server") {
+    if (kind === "server" || kind === "cabinet") {
       var rack = el("span", "rack");
-      add(rack, el("span", "bay"), el("span", "bay"), el("span", "bay"));
+      for (var i = 0; i < (kind === "server" ? 3 : BAYS); i++) rack.appendChild(el("span", "bay"));
       art.appendChild(rack);
     } else {
       glass = el("span", "glass");
@@ -311,9 +321,21 @@ export const DASHBOARD_CLIENT = String.raw`
       if (kind === "laptop") art.appendChild(el("span", "base"));
       if (kind === "monitor") add(art, el("span", "leg"), el("span", "foot"));
     }
+    return { art: art, glass: glass };
+  }
+
+  function place(kind, b) {
+    var li = el("li");
+    li.style.setProperty("--w", WIDTH[kind] + "px");
+    return add(li, b);
+  }
+
+  function makeDevice(n, kind) {
+    var b = button(null, function () { setFilter({ machine: filter.machine === n.id ? "" : n.id }); if (filter.machine) reveal(); }, "dev");
+    var made = makeArt(kind), art = made.art, glass = made.glass;
     var name = el("b"), status = el("span"), tag = el("span", "tag");
     add(b, art, add(tag, name, status));
-    return { li: add(el("li"), b), b: b, art: art, glass: glass, name: name, status: status, kind: kind, last: null };
+    return { li: place(kind, b), b: b, art: art, glass: glass, name: name, status: status, kind: kind, last: null };
   }
 
   function renderDevice(d, n) {
@@ -323,7 +345,7 @@ export const DASHBOARD_CLIENT = String.raw`
     d.b.setAttribute("aria-pressed", String(filter.machine === n.id));
     var runs = entries.filter(function (r) { return r.tool && r.machine === n.id; }).slice(0, d.kind === "phone" ? 2 : 5).reverse();
     var last = runs.length ? runs[runs.length - 1].key : "";
-    if (d.last === last) return;
+    if (d.last === last || (!last && d.last)) return;
     if (d.glass) {
       d.glass.textContent = "";
       runs.forEach(function (r, i) {
@@ -332,67 +354,219 @@ export const DASHBOARD_CLIENT = String.raw`
       });
       if (!runs.length) d.glass.appendChild(el("i", "cur", "$ "));
     }
-    if (d.last !== null && n.online) {
+    if (d.last !== null && n.online && +runs[runs.length - 1].at > seenTo) {
       d.art.classList.add("ping");
       setTimeout(function () { d.art.classList.remove("ping"); }, 900);
     }
     d.last = last;
   }
 
-  function renderDesk() {
-    var desk = $("desk"), all = nodes(), keep = new Set();
-    desk.hidden = !all.length;
-    $("room").hidden = !data;
-    all.forEach(function (n, i) {
-      var kind = kindOf(n), d = devices.get(n.id);
-      if (d && d.kind !== kind) { d.li.remove(); d = null; }
-      if (!d) { d = makeDevice(n, kind); devices.set(n.id, d); }
-      keep.add(n.id);
-      if (desk.children[i] !== d.li) desk.insertBefore(d.li, desk.children[i] || null);
-      renderDevice(d, n);
-    });
-    devices.forEach(function (d, id) { if (!keep.has(id)) { d.li.remove(); devices.delete(id); } });
-    fitDesk();
+  /*
+   * The desk takes two shelves at most, because the activity list below is the main content. If the
+   * machines need more, those used last stand on it and a cabinet at the end holds the others.
+   */
+  var WIDTH = { laptop: 330, monitor: 280, server: 150, phone: 96, cabinet: 170 };
+  var BAYS = 8;
+  var crowded = false, lineup = [], picked = {}, cabinet = null, snug = { room: 0, u: 1 };
+
+  function space() {
+    var desk = $("desk"), css = getComputedStyle(desk);
+    var room = desk.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    var small = room < 640;
+    return { room: room, small: small, min: small ? 104 : 136, gap: small ? 6 : 20 };
   }
 
   /*
-   * Scale the drawings so that the machines take as few shelves as possible: the activity list below
-   * is the main content and should stay in view. Widths are those of the drawings at scale 1.
+   * How large the drawings can be for these machines to take as few shelves as possible. Widths are
+   * those of the drawings at scale 1. Null if they need more shelves, or a scale below the least.
    */
-  var WIDTH = { laptop: 330, monitor: 280, server: 150, phone: 96 };
-  function fitDesk() {
-    var desk = $("desk"), kinds = nodes().map(kindOf), n = kinds.length;
-    $("room").dataset.few = String(n < 4);
-    if (!n) return;
-    var css = getComputedStyle(desk);
-    var room = desk.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
-    var small = room < 640, min = small ? 104 : 136;
+  function fit(kinds, sp, shelvesMost, least) {
+    var n = kinds.length;
     function width(u, cols) {
-      var total = (cols - 1) * (small ? 6 : n < 4 ? 72 : 20);
+      var total = (cols - 1) * (n < 4 && !sp.small ? 72 : sp.gap);
       for (var c = 0; c < cols; c++) {
-        var w = min;
+        var w = sp.min;
         for (var i = c; i < n; i += cols) w = Math.max(w, WIDTH[kinds[i]] * u);
         total += w;
       }
       return total;
     }
-    for (var shelves = 1; shelves <= n; shelves++) {
+    for (var shelves = 1; shelves <= Math.min(shelvesMost, n); shelves++) {
       var cols = Math.ceil(n / shelves);
-      for (var u = small ? (shelves > 1 ? 0.42 : 0.62) : shelves > 1 ? 0.6 : 1; u >= (small ? 0.32 : 0.5); u -= 0.02) {
-        if (width(u, cols) > room && cols > 1) continue;
-        $("room").style.setProperty("--cols", cols);
-        $("room").style.setProperty("--min", min + "px");
-        $("room").style.setProperty("--span", width(u, cols) + "px");
-        $("room").style.setProperty("--u", u.toFixed(2));
-        return;
+      for (var u = sp.small ? (shelves > 1 ? 0.42 : 0.62) : shelves > 1 ? 0.6 : 1; u >= least; u -= 0.02) {
+        if (width(u, cols) <= sp.room || cols === 1) return { cols: cols, u: u, span: width(u, cols) };
       }
     }
+    return null;
+  }
+
+  /*
+   * Which machines stand on the desk when not all can: the selected one, then the last used. Those
+   * that stay keep their places, and nothing changes under the pointer.
+   */
+  function choose(places) {
+    var still = lineup.length === places && lineup.every(nodeById) && (!nodeById(filter.machine) || lineup.indexOf(filter.machine) !== -1);
+    if (still && matchMedia("(hover: hover)").matches && $("desk").matches(":hover")) return lineup;
+    var focused = lineup.filter(function (id) { return devices.has(id) && devices.get(id).b === document.activeElement; });
+    var ranked = nodes().map(function (n, i) {
+      return { id: n.id, at: Math.max(usedAt(n), picked[n.id] || 0) || (n.is_default ? 1 : -i) };
+    }).sort(function (a, b) { return b.at - a.at; }).map(function (x) { return x.id; });
+    var want = Array.from(new Set([filter.machine].concat(focused, ranked))).filter(nodeById).slice(0, places);
+    var next = want.filter(function (id) { return lineup.slice(0, places).indexOf(id) === -1; });
+    return want.map(function (_, i) { return want.indexOf(lineup[i]) !== -1 ? lineup[i] : next.shift(); });
+  }
+
+  function renderCabinet(inside) {
+    if (!cabinet) {
+      var b = button(null, function () { if (listOpen) closeList(); else openList(false); }, "dev cab");
+      var made = makeArt("cabinet"), name = el("b"), status = el("span");
+      b.setAttribute("aria-controls", "list");
+      add(b, made.art, add(el("span", "tag"), name, status));
+      cabinet = { li: place("cabinet", b), b: b, name: name, status: status, bays: made.art.querySelectorAll(".bay") };
+    }
+    var off = inside.filter(function (n) { return !n.online; }).length;
+    var lost = Math.ceil(off / inside.length * BAYS);
+    setText(cabinet.name, count("cabinet", inside.length, { n: inside.length }));
+    setText(cabinet.status, off ? count("cabinet_off", off, { n: off }) : t("cabinet_fine"));
+    cabinet.b.classList.toggle("some-off", off > 0);
+    cabinet.b.setAttribute("aria-expanded", String(listOpen));
+    cabinet.bays.forEach(function (bay, i) { bay.classList.toggle("lost", i >= BAYS - lost); });
+    return cabinet.li;
+  }
+
+  function renderDesk() {
+    var desk = $("desk"), room = $("room"), all = nodes(), shown = all, keep = new Set();
+    desk.hidden = !all.length;
+    room.hidden = !data;
+    room.dataset.few = String(all.length < 4);
+    var sp = space(), plan = fit(all.map(kindOf), sp, 2, sp.small ? 0.32 : 0.5);
+    crowded = all.length > 3 && sp.room > 0 && !plan;
+    if (crowded) {
+      var shelves = sp.small ? 2 : 1;
+      var perShelf = Math.max(2, Math.floor((sp.room + sp.gap) / (sp.min + sp.gap)));
+      lineup = choose(Math.min(perShelf * shelves, all.length) - 1);
+      shown = lineup.map(nodeById);
+      plan = fit(shown.map(kindOf).concat("cabinet"), sp, shelves, 0.3) || { cols: perShelf, u: 0.3, span: sp.room };
+      /* The shelf does not grow and shrink as machines take turns on it. */
+      if (snug.room !== sp.room) snug = { room: sp.room, u: sp.small ? 0.42 : 0.62 };
+      plan.u = snug.u = Math.min(snug.u, plan.u);
+    } else {
+      lineup = [];
+    }
+    var want = shown.map(function (n) {
+      var kind = kindOf(n), d = devices.get(n.id);
+      if (d && d.kind !== kind) { d.li.remove(); d = null; }
+      if (!d) { d = makeDevice(n, kind); devices.set(n.id, d); }
+      keep.add(n.id);
+      renderDevice(d, n);
+      return d.li;
+    });
+    if (crowded) want.push(renderCabinet(all.filter(function (n) { return !keep.has(n.id); })));
+    else if (cabinet) cabinet.li.remove();
+    devices.forEach(function (d, id) { if (!keep.has(id)) { d.li.remove(); devices.delete(id); } });
+    want.forEach(function (li, i) { if (desk.children[i] !== li) desk.insertBefore(li, desk.children[i] || null); });
+    if (plan) {
+      room.style.setProperty("--cols", plan.cols);
+      room.style.setProperty("--min", sp.min + "px");
+      room.style.setProperty("--span", plan.span + "px");
+      room.style.setProperty("--u", plan.u.toFixed(2));
+    }
+    renderDown();
+    renderList();
+  }
+
+  /* ---------- when not all machines fit on the desk: which are down, and the list of all ---------- */
+
+  function renderDown() {
+    var box = $("down"), off = crowded ? nodes().filter(function (n) { return !n.online; }) : [];
+    var sig = off.map(function (n) { return n.id + "|" + statusOf(n); }).join("|");
+    box.hidden = !off.length;
+    if (box.sig === sig) return;
+    var held = box.contains(document.activeElement) ? document.activeElement.dataset.id : "";
+    box.sig = sig;
+    box.textContent = "";
+    off.slice(0, 3).forEach(function (n) {
+      var b = button(null, function () { pick(n.id); });
+      b.dataset.id = n.id;
+      add(box, add(b, el("b", "", n.id), el("span", "", statusOf(n))));
+    });
+    var more = off.length - 3;
+    if (more > 0) box.appendChild(button(count("down_more", more, { n: more }), function () { openList(true); }));
+    var again = held && Array.from(box.children).find(function (x) { return x.dataset.id === held; });
+    if (again) again.focus();
+  }
+
+  var listOpen = false, order = [], minis = new Map();
+  var ALIAS = { darwin: "macos", win32: "windows" };
+
+  function pick(id) {
+    picked[id] = Date.now() - skew;
+    listOpen = false;
+    setFilter({ machine: id });
+    if (devices.has(id)) devices.get(id).b.focus({ preventScroll: true });
+    var top = $("log-head").getBoundingClientRect().top;
+    if (top < 0 || top > innerHeight - 160) scrollBy(0, top - innerHeight / 3);
+  }
+
+  /* The order is settled when the list opens, so that nothing moves while it is being read. */
+  function openList(onlyOff) {
+    listOpen = true;
+    $("list-q").value = "";
+    $("list-off").setAttribute("aria-pressed", String(onlyOff));
+    order = nodes().slice().sort(function (a, b) {
+      return a.online - b.online || usedAt(b) - usedAt(a) || a.id.localeCompare(b.id, locale, { numeric: true });
+    }).map(function (n) { return n.id; });
+    renderDesk();
+    if (matchMedia("(hover: hover)").matches) $("list-q").focus({ preventScroll: true });
+    var top = $("list").getBoundingClientRect().top;
+    if (top < 0 || top > innerHeight * 0.6) glide(top - 72);
+  }
+  function closeList() {
+    listOpen = false;
+    renderDesk();
+    if (cabinet) cabinet.b.focus();
+  }
+
+  function makeMini(n) {
+    var b = button(null, function () { pick(n.id); }, "mini"), status = el("span");
+    add(b, makeArt(kindOf(n)).art, add(el("span", "who"), el("b", "", n.id), status));
+    return { li: add(el("li"), b), b: b, status: status };
+  }
+
+  function renderList() {
+    listOpen = listOpen && crowded;
+    $("list").hidden = !listOpen;
+    if (!listOpen) { minis.clear(); return; }
+    var words = $("list-q").value.toLowerCase().split(/\s+/).filter(Boolean);
+    var onlyOff = $("list-off").getAttribute("aria-pressed") === "true";
+    setText($("list-title"), t("list_title", { n: nodes().length }));
+    nodes().forEach(function (n) { if (order.indexOf(n.id) === -1) order.push(n.id); });
+    var want = order.map(nodeById).filter(function (n) {
+      if (!n || (onlyOff && n.online)) return false;
+      var h = [n.id, n.description, n.hostname, n.platform, ALIAS[n.platform]].concat(n.tags || []).join(" ").toLowerCase();
+      return words.every(function (w) { return h.indexOf(w) !== -1; });
+    }).map(function (n) {
+      var m = minis.get(n.id) || makeMini(n);
+      minis.set(n.id, m);
+      setText(m.status, statusOf(n));
+      m.b.classList.toggle("off", !n.online);
+      if (filter.machine === n.id) m.b.setAttribute("aria-current", "true");
+      else m.b.removeAttribute("aria-current");
+      return m.li;
+    });
+    var ul = $("minis");
+    Array.from(ul.children).forEach(function (li) { if (want.indexOf(li) === -1) li.remove(); });
+    want.forEach(function (li, i) { if (ul.children[i] !== li) ul.insertBefore(li, ul.children[i] || null); });
+    $("list-empty").hidden = want.length > 0;
   }
 
   /* After choosing a machine on a small screen, its records can be out of sight. */
   function reveal() {
     var head = $("log-head").getBoundingClientRect();
-    if (head.top > innerHeight - 160) scrollBy({ top: head.top - innerHeight / 3, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    if (head.top > innerHeight - 160) glide(head.top - innerHeight / 3);
+  }
+  function glide(by) {
+    scrollBy({ top: by, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
 
   /* ---------- one machine's details ---------- */
@@ -485,13 +659,15 @@ export const DASHBOARD_CLIENT = String.raw`
 
   function renderEmpty(list) {
     var box = $("empty");
-    var state = list.length || !data ? "" : entries.length ? "filtered" : "first";
+    var waiting = filter.machine && askedFor !== filter.machine;
+    var bare = filter.machine && !filter.q && !filter.tool && !filter.failed;
+    var state = list.length || !data || waiting ? "" : bare ? "machine" : entries.length ? "filtered" : "first";
     if (box.state === state) return;
     box.state = state;
     box.hidden = !state;
     box.textContent = "";
-    if (state === "filtered") {
-      add(box, el("p", "", t("empty_filtered")), button(t("clear_filters"), function () { clearFilters(); $("q").focus(); }));
+    if (state === "filtered" || state === "machine") {
+      add(box, el("p", "", t(state === "machine" ? "empty_machine" : "empty_filtered")), button(t("clear_filters"), function () { clearFilters(); $("q").focus(); }));
     } else if (state === "first") {
       var url = location.origin + "/mcp";
       var b = button(t("copy_address"), function () { copy(url, b); });
@@ -536,7 +712,7 @@ export const DASHBOARD_CLIENT = String.raw`
       var row = rows.get(r.key);
       if (!row) {
         row = makeRow(r);
-        if (!firstRender) landed(row);
+        if (!firstRender && +r.at > seenTo) landed(row);
         rows.set(r.key, row);
       }
       used.add(r.key);
@@ -584,11 +760,15 @@ export const DASHBOARD_CLIENT = String.raw`
   async function load() {
     if (busy) return;
     busy = true;
+    var machine = filter.machine;
     try {
-      var res = await fetch("/api/fleet", { headers: { Accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(10000) });
+      var res = await fetch("/api/fleet" + (machine ? "?node=" + encodeURIComponent(machine) : ""), { headers: { Accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(10000) });
       if (res.status === 401) { location.href = "/login"; return; }
       if (!res.ok) throw new Error("HTTP " + res.status);
-      data = await res.json();
+      var next = await res.json();
+      seenTo = data ? entries.reduce(function (max, r) { return Math.max(max, +r.at); }, 0) : Infinity;
+      data = next;
+      askedFor = machine;
       loadedAt = Date.now();
       skew = data.now ? loadedAt - data.now : 0;
       entries = readEntries();
@@ -599,6 +779,7 @@ export const DASHBOARD_CLIENT = String.raw`
       busy = false;
     }
     steady(render);
+    if (!failing && filter.machine && filter.machine !== askedFor) load();
   }
 
   setInterval(function () {
@@ -618,8 +799,17 @@ export const DASHBOARD_CLIENT = String.raw`
   $("failed").addEventListener("click", function () { setFilter({ failed: !filter.failed }); });
   $("tool").addEventListener("change", function () { setFilter({ tool: this.value }); });
   $("q").addEventListener("input", function () { setFilter({ q: this.value.trim() }); });
-  new ResizeObserver(fitDesk).observe($("room"));
-  addEventListener("hashchange", function () { filter = readHash(); $("q").value = filter.q; render(); });
+  var roomWidth = 0;
+  new ResizeObserver(function () {
+    if (roomWidth === $("room").clientWidth) return;
+    roomWidth = $("room").clientWidth;
+    renderDesk();
+  }).observe($("room"));
+  $("list-q").addEventListener("input", renderList);
+  $("list-off").addEventListener("click", function () { this.setAttribute("aria-pressed", String(this.getAttribute("aria-pressed") !== "true")); renderList(); });
+  $("list-close").addEventListener("click", closeList);
+  $("list").addEventListener("keydown", function (e) { if (e.key === "Escape") closeList(); });
+  addEventListener("hashchange", function () { filter = readHash(); $("q").value = filter.q; render(); if (filter.machine) load(); });
 
   var menu = $("menu");
   document.addEventListener("click", function (e) { if (menu.open && !menu.contains(e.target)) menu.open = false; });
@@ -629,6 +819,6 @@ export const DASHBOARD_CLIENT = String.raw`
 
   $("q").value = filter.q;
   render();
-  if (!data) load();
+  if (!data || filter.machine) load();
 })();
 `;

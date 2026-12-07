@@ -95,8 +95,11 @@ addresses, nothing else. Three sizes do most of the work: 22px titles, 15px body
 ## Layout
 
 - One column, 71rem wide at most, with gutters of 1rem to 4.5rem.
-- Machines take as few shelves as possible: the script scales the drawings (`--u`) until they fit, so
-  the activity list stays in view. They wrap onto more shelves and never scroll sideways.
+- The desk is an index and the activity list is the content, so the desk takes two shelves at most and
+  never scrolls sideways. The script scales the drawings (`--u`) to take as few as possible.
+- Machines that need more than two shelves get one (two on a phone), with a cabinet at its end. The
+  machines used last stand on the desk; the rest are in the cabinet. How many fit depends on the width,
+  not on a fixed number: on a 1280px window the cabinet appears at the fifteenth machine.
 - A lamp and a plant keep a desk with three machines or fewer company.
 - Below 48rem a record becomes two lines, the command first. Everything works at 320px.
 
@@ -114,6 +117,12 @@ gradients or highlights. Records are separated by hairlines, not boxed.
 - **Device.** A toggle button: drawing, name, state. Selecting it filters the list and shows the
   machine's details. The kind of drawing comes from the machine's tags, then its platform. The
   selected one has an ink plate behind its name.
+- **Cabinet.** A button that looks like a device. Under it: how many machines are inside, and how many
+  of those cannot be reached. It opens the list of all machines between the desk and the record:
+  unreachable first, then last used, with a search box. Choosing one closes the list, puts the machine
+  on the desk and filters the record.
+- **Down line.** With a cabinet, a machine that cannot be reached may be out of sight, so up to three
+  are named under the headline with the reason (on a phone, the name alone), each a button.
 - **Record.** A `<details>`: time, command, machine, duration. A failure says so in place of the
   duration and gives its reason underneath without a click. Opening it shows the whole command in
   place and the rest of what is known.
@@ -124,6 +133,8 @@ gradients or highlights. Records are separated by hairlines, not boxed.
 ## Do's and Don'ts
 
 - Do keep what the reader is looking at still. A refresh keeps focus, open records and scroll position.
+  A machine that comes out of the cabinet takes the place of the one unused longest; the others stay
+  put, and nothing changes places under the pointer. The list keeps the order it opened with.
 - Do move things only to show that something happened: a new command types itself onto its screen and
   its record is tinted for a moment. Under 300ms otherwise, and never with reduced motion.
 - Do write in both languages, in `src/ui/messages.ts`: "machine" and "hub", never "node" or "fleet".

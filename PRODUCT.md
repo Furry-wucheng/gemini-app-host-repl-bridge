@@ -37,7 +37,8 @@ vendor account and no third party holding the record of what was run.
 - Short visits, on a laptop next to the agent's window or on a phone, at any hour.
 - The consent page is reached by redirect from another product, in a popup or a new tab.
 - The dashboard refreshes itself every 5 seconds.
-- A fleet is typically 1 to 10 machines. The activity list holds the last 50 records.
+- A fleet is typically 1 to 10 machines, and can be a hundred. The activity list holds the last 50
+  records, or the last 50 of the machine that is selected.
 
 ## Capabilities and Constraints
 

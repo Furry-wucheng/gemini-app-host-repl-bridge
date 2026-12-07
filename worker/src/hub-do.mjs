@@ -12,6 +12,9 @@ import {
 
 const DEFAULT_DISPATCH_TIMEOUT_MS = 45_000;
 const MAX_AUDIT_ROWS = 500;
+// Kept for each machine on top of those, so that a busy one does not push out the others.
+const MAX_AUDIT_ROWS_PER_NODE = 50;
+const AUDIT_SWEEP_EVERY = 50;
 
 export class HubCore {
   constructor(ctx, env) {
@@ -44,8 +47,9 @@ export class HubCore {
       sql: this.sql,
       env,
       isBearerAuthorized: (req) => this.isAuthorized(req),
-      getFleetData: () => {
+      getFleetData: (node) => {
         const listed = this.listNodes();
+        const lastUsed = this._getLastUsed();
         return {
           ok: true,
           now: Date.now(),
@@ -66,8 +70,11 @@ export class HubCore {
             js_repl: null,
             oauth: this.oauth.getStats(),
           },
-          nodes: listed.nodes,
-          audit: this.getRecentAudit(50),
+          nodes: listed.nodes.map((n) => ({
+            ...n,
+            last_used_at: lastUsed.has(n.id) ? new Date(lastUsed.get(n.id)).toISOString() : null,
+          })),
+          audit: this.getRecentAudit(50, node),
         };
       },
     });
@@ -86,6 +93,13 @@ export class HubCore {
         payload_json TEXT NOT NULL
       );
     `);
+    try {
+      this.sql.exec(
+        "CREATE INDEX IF NOT EXISTS audit_log_node ON audit_log (json_extract(payload_json, '$.node'), id)"
+      );
+    } catch {
+      // Only makes reading one machine's records cheaper
+    }
   }
 
   _loadNodesConfig() {
@@ -167,19 +181,49 @@ export class HubCore {
         ts,
         JSON.stringify({ ts: new Date(ts).toISOString(), ...entry })
       );
-      this.sql.exec(
-        `DELETE FROM audit_log WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT ?)`,
-        MAX_AUDIT_ROWS
-      );
+      if (entry.tool && this.nodes.has(entry.node)) this.lastUsed?.set(entry.node, ts);
+      const [{ id }] = this.sql.exec("SELECT MAX(id) AS id FROM audit_log").toArray();
+      if (id % AUDIT_SWEEP_EVERY === 0) this._sweepAudit(id);
     } catch {
       // ignore audit write errors
     }
   }
 
-  getRecentAudit(limit = 50) {
+  /** Removes old records. Those of machines no longer configured count as the hub's own. */
+  _sweepAudit(newestId) {
+    this.sql.exec(
+      `DELETE FROM audit_log WHERE id <= ? AND id IN (
+        SELECT id FROM (
+          SELECT id, ROW_NUMBER() OVER (
+            PARTITION BY (
+              SELECT value FROM json_each(?) WHERE value = json_extract(payload_json, '$.node')
+            )
+            ORDER BY id DESC
+          ) AS age FROM audit_log
+        ) WHERE age > ?
+      )`,
+      newestId - MAX_AUDIT_ROWS,
+      JSON.stringify([...this.nodes.keys()]),
+      MAX_AUDIT_ROWS_PER_NODE
+    );
+  }
+
+  /** Newest first: the last records overall, then older ones of `node` until it has as many of its own. */
+  getRecentAudit(limit = 50, node = null) {
     const rows = this.sql
-      .exec("SELECT payload_json FROM audit_log ORDER BY id DESC LIMIT ?", limit)
+      .exec("SELECT id, payload_json FROM audit_log ORDER BY id DESC LIMIT ?", limit)
       .toArray();
+    if (node && rows.length === limit) {
+      const oldest = rows[limit - 1].id;
+      const own = this.sql
+        .exec(
+          "SELECT id, payload_json FROM audit_log WHERE json_extract(payload_json, '$.node') = ? ORDER BY id DESC LIMIT ?",
+          node,
+          limit
+        )
+        .toArray();
+      rows.push(...own.filter((r) => r.id < oldest));
+    }
     return rows.map((r) => {
       try {
         return JSON.parse(r.payload_json);
@@ -187,6 +231,20 @@ export class HubCore {
         return {};
       }
     });
+  }
+
+  /** When a tool was last called on each machine. Read once, then kept current by writeAudit. */
+  _getLastUsed() {
+    if (!this.lastUsed) {
+      const rows = this.sql
+        .exec(
+          `SELECT json_extract(payload_json, '$.node') AS node, MAX(ts) AS ts FROM audit_log
+           WHERE json_extract(payload_json, '$.tool') IS NOT NULL GROUP BY 1`
+        )
+        .toArray();
+      this.lastUsed = new Map(rows.map((r) => [r.node, Number(r.ts)]));
+    }
+    return this.lastUsed;
   }
 
   _getCachedNodeInfo(nodeId) {

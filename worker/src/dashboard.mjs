@@ -121,7 +121,7 @@ export class WorkerDashboardUI {
       if (!authed) {
         return jsonResponse({ ok: false, error: "Unauthorized" }, 401);
       }
-      return jsonResponse(this.getFleetData());
+      return jsonResponse(this.getFleetData(url.searchParams.get("node")));
     }
 
     if (pathname === "/" && request.method === "GET") {

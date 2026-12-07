@@ -1,16 +1,15 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
 import os from "node:os";
 import { type Context, Hono } from "hono";
 import type { InboundOAuthServer } from "../auth/oauth-server.js";
 import type { NodeRegistry } from "../hub/registry.js";
 import type { AuditLogger } from "../infra/audit.js";
+import { AuditFeed } from "./audit-feed.js";
 import { langOf } from "./request-lang.js";
 import { renderDashboardPage, renderLoginPage } from "./templates.js";
 
 const SESSION_COOKIE = "host_repl_ui_session";
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
-const AUDIT_TAIL_BYTES = 256 * 1024;
 const AUDIT_MAX_ENTRIES = 50;
 
 const SENSITIVE_KEY_RE =
@@ -98,41 +97,9 @@ export function readRecentAuditEntries(
   logPath: string | null | undefined,
   limit = AUDIT_MAX_ENTRIES,
 ): unknown[] {
-  if (!logPath) return [];
-  try {
-    if (!fs.existsSync(logPath)) return [];
-    const stat = fs.statSync(logPath);
-    if (!stat.size) return [];
-    const readSize = Math.min(stat.size, AUDIT_TAIL_BYTES);
-    const start = stat.size - readSize;
-    const fd = fs.openSync(logPath, "r");
-    let raw = "";
-    try {
-      const buf = Buffer.allocUnsafe(readSize);
-      const bytesRead = fs.readSync(fd, buf, 0, readSize, start);
-      raw = buf.subarray(0, bytesRead).toString("utf8");
-    } finally {
-      fs.closeSync(fd);
-    }
-    const lines = raw.split(/\r?\n/);
-    if (start > 0 && lines.length > 1) {
-      lines.shift();
-    }
-    const entries: unknown[] = [];
-    for (let i = lines.length - 1; i >= 0 && entries.length < limit; i--) {
-      const line = lines[i]?.trim();
-      if (!line) continue;
-      try {
-        const parsed: unknown = JSON.parse(line);
-        entries.push(sanitizeValue(parsed));
-      } catch {
-        // Skip malformed or truncated line
-      }
-    }
-    return entries;
-  } catch {
-    return [];
-  }
+  const feed = new AuditFeed(logPath, sanitizeValue, limit);
+  feed.catchUp();
+  return feed.list();
 }
 
 export interface FleetDashboardStats {
@@ -162,6 +129,7 @@ export class FleetDashboardUI {
   private readonly oauthProvider: InboundOAuthServer | null;
   private readonly nodeRegistry: NodeRegistry | null;
   private readonly auditLogger: AuditLogger | null;
+  private readonly auditFeed: AuditFeed;
   private readonly staticToken: string | null;
   private readonly startedAt: number;
   private readonly getStats?: () => FleetDashboardStats;
@@ -172,6 +140,11 @@ export class FleetDashboardUI {
     this.oauthProvider = opts.oauthProvider ?? null;
     this.nodeRegistry = opts.nodeRegistry ?? null;
     this.auditLogger = opts.auditLogger ?? null;
+    this.auditFeed = new AuditFeed(
+      this.auditLogger?.getLogPath(),
+      sanitizeValue,
+      AUDIT_MAX_ENTRIES,
+    );
     this.staticToken = opts.staticToken ? String(opts.staticToken).trim() : null;
     this.startedAt = opts.startedAt ?? Date.now();
     this.getStats = opts.getStats;
@@ -221,7 +194,8 @@ export class FleetDashboardUI {
     return parts.join("; ");
   }
 
-  buildFleetPayload(): Record<string, unknown> {
+  /** `node` asks for that machine's own records too, however long ago they were made. */
+  buildFleetPayload(node?: string): Record<string, unknown> {
     const stats: FleetDashboardStats = this.getStats ? this.getStats() : {};
     let nodes: Record<string, unknown>[] = [];
     let defaultNode = "local";
@@ -251,7 +225,16 @@ export class FleetDashboardUI {
     }
 
     const onlineCount = nodes.filter((n) => Boolean(n.online)).length;
-    const audit = readRecentAuditEntries(this.auditLogger?.getLogPath(), AUDIT_MAX_ENTRIES);
+    const localNode = this.nodeRegistry?.enabled
+      ? (this.nodeRegistry.localNodeId ?? defaultNode)
+      : defaultNode;
+    const namesOf = (id: string) => (id === localNode ? [id, ""] : [id]);
+    this.auditFeed.catchUp();
+    nodes = nodes.map((n) => ({
+      ...n,
+      last_used_at: this.auditFeed.lastUsed(namesOf(String(n.id))),
+    }));
+    const audit = this.auditFeed.list(node ? namesOf(node) : []);
 
     return {
       ok: true,
@@ -364,7 +347,9 @@ export class FleetDashboardUI {
       if (!authed) {
         return c.json({ error: "Unauthorized" }, 401, { "Cache-Control": "no-store" });
       }
-      return c.json(this.buildFleetPayload(), 200, { "Cache-Control": "no-store" });
+      return c.json(this.buildFleetPayload(c.req.query("node")), 200, {
+        "Cache-Control": "no-store",
+      });
     });
 
     return app;

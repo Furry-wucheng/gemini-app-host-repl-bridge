@@ -42,11 +42,26 @@ export function renderDashboardPage({ lang = "en", initial }: DashboardPageOptio
     <p class="alert bad stale" id="stale" role="status" hidden></p>
     <h1 id="headline">${t("headline_loading")}</h1>
     <p class="sub" id="sub"></p>
+    <p class="down" id="down" hidden></p>
     <noscript><p class="alert bad">${t("noscript")}</p></noscript>
   </div>
   <div class="room" id="room" hidden>
     <ul class="desk" id="desk" aria-label="${t("machines")}"></ul>
     ${LAMP}${PLANT}
+  </div>
+</section>
+<section class="wrap list" id="list" aria-labelledby="list-title" hidden>
+  <div class="panel">
+    <div class="log-head">
+      <h2 id="list-title"></h2>
+      <div class="tools">
+        <input class="pill" id="list-q" type="search" placeholder="${t("list_search")}" aria-label="${t("list_search")}" autocomplete="off" spellcheck="false" enterkeyhint="search">
+        <button type="button" class="btn" id="list-off" aria-pressed="false">${t("list_off")}</button>
+        <button type="button" class="btn" id="list-close">${t("list_close")}</button>
+      </div>
+    </div>
+    <ul class="minis" id="minis"></ul>
+    <p class="note" id="list-empty" hidden>${t("list_empty")}</p>
   </div>
 </section>
 <section class="wrap log" aria-labelledby="log-title">
