@@ -55,7 +55,9 @@ const shellRuntime = new ShellRuntime({
 const upstreamMcp = new UpstreamMcpManager({
   stateDir: config.stateDir,
   configPath: config.mcpConfigPath,
-  callbackBaseUrl: `http://${config.host}:${config.port}`,
+  callbackBaseUrl: config.publicUrl
+    ? config.publicUrl.replace(/\/+$/, "")
+    : `http://${config.host}:${config.port}`,
 });
 const jsRepl = new JsReplRuntime({
   extraGlobals: {
