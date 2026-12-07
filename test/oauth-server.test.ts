@@ -207,8 +207,7 @@ describe("InboundOAuthServer (OAuth 2.1)", () => {
       });
       expect(oauth.verifyAccessToken("Bearer legacy_access_tok")).toBe(true);
 
-      const app = new Hono();
-      app.route("/", oauth.createRouter());
+      const app = oauth.createRoutes();
 
       const authRes = await app.request(
         "https://mcp.example.com/oauth/authorize?response_type=code&client_id=mcp_legacy_client&redirect_uri=https://oauth-redirect.googleusercontent.com/r/test&code_challenge=abc123&code_challenge_method=S256",
