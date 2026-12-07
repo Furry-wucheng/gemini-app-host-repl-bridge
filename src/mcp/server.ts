@@ -9,7 +9,7 @@ import type { ShellEnvStatus } from "../runtime/shell-env.js";
 import type { UpstreamServerStatus } from "./upstream/manager.js";
 
 export const SERVER_INFO = {
-  name: "gemini-mac-host-repl-bridge",
+  name: "gemini-host-repl-bridge",
   version: "1.0.0",
 } as const;
 
@@ -63,7 +63,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
 
   const server = new McpServer(SERVER_INFO, {
     instructions:
-      "Unsandboxed macOS host shell and persistent Node.js REPL with integrated upstream MCP tools. " +
+      "Unsandboxed host shell and persistent Node.js REPL with integrated upstream MCP tools. " +
       "Inside js_eval, use the global `mcp` object (`mcp.status()`, `await mcp.search(query?)`, `await mcp.describe(server, tool?)`, `await mcp.<server>.<tool>(args)`, `await mcp.auth(server)`, `await mcp.reload()`). " +
       "Upstream MCP servers are configured in ~/.local/share/host-repl-mcp/mcp-servers.json (or HOST_REPL_MCP_CONFIG).",
   });
@@ -105,7 +105,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     "shell_exec",
     {
       description:
-        "Execute an unsandboxed shell command directly on the host macOS machine (outside Gemini's App Sandbox). Args: { command (required), cwd?, env?, session_id?, timeout_ms?, shell?, login?, max_output_bytes? }. Prefer passing cwd (or session_id to persist cwd/env across calls) instead of prefixing commands with cd.",
+        "Execute an unsandboxed shell command directly on the host machine (outside the client sandbox). On Windows, PowerShell runs via UTF-8 -EncodedCommand automatically. Args: { command (required), cwd?, env?, session_id?, timeout_ms?, shell?, login?, max_output_bytes? }. Prefer passing cwd (or session_id to persist cwd/env across calls) instead of prefixing commands with cd.",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,

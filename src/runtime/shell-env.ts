@@ -144,7 +144,9 @@ export async function loadUserShellEnv(
 ): Promise<LoadUserShellEnvResult> {
   const shellPath =
     options.shell || process.env.HOST_REPL_SHELL || process.env.SHELL || DEFAULT_SHELL;
-  const disabled = options.disabled ?? process.env.HOST_REPL_INHERIT_SHELL_ENV === "0";
+  const disabled =
+    options.disabled ??
+    (process.platform === "win32" || process.env.HOST_REPL_INHERIT_SHELL_ENV === "0");
   if (disabled) {
     return {
       loaded: false,

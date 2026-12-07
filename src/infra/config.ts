@@ -58,7 +58,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     tokenPath: path.join(stateDir, "token"),
     mcpConfigPath: parsed.HOST_REPL_MCP_CONFIG || path.join(stateDir, "mcp-servers.json"),
     bridgeUrl: parsed.HOST_REPL_URL || `http://127.0.0.1:${port}/mcp`,
-    defaultShell: parsed.HOST_REPL_SHELL || parsed.SHELL || "/bin/zsh",
+    defaultShell:
+      parsed.HOST_REPL_SHELL ||
+      parsed.SHELL ||
+      (process.platform === "win32" ? "powershell.exe" : "/bin/zsh"),
     defaultCwd: parsed.HOST_REPL_DEFAULT_CWD || home,
     defaultTimeoutMs: parsed.HOST_REPL_DEFAULT_TIMEOUT_MS,
     jsTimeoutMs: parsed.HOST_REPL_JS_TIMEOUT_MS,

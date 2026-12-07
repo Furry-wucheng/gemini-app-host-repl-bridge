@@ -124,7 +124,11 @@ function compileScript(
 function resolveCwd(cwd?: string): string | null {
   if (!cwd) return null;
   const expanded =
-    cwd === "~" ? os.homedir() : cwd.startsWith("~/") ? path.join(os.homedir(), cwd.slice(2)) : cwd;
+    cwd === "~"
+      ? os.homedir()
+      : cwd.startsWith("~/") || cwd.startsWith("~\\")
+        ? path.join(os.homedir(), cwd.slice(2))
+        : cwd;
   const resolved = path.resolve(expanded);
   return fs.existsSync(resolved) ? resolved : null;
 }

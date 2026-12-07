@@ -167,7 +167,7 @@ describe("host-repl-mcp end-to-end", () => {
       clientInfo: { name: "vitest-e2e", version: "1.0.0" },
     });
     const initResult = init.result as { serverInfo: { name: string } };
-    expect(initResult.serverInfo.name).toBe("gemini-mac-host-repl-bridge");
+    expect(initResult.serverInfo.name).toBe("gemini-host-repl-bridge");
     client.notify("notifications/initialized");
   });
 
@@ -302,7 +302,7 @@ describe("host-repl-mcp end-to-end", () => {
       code: 'const os = require("node:os"); await Promise.resolve(os.platform() + ":" + counter)',
     });
     expect(jsAsync.isError).toBe(false);
-    expect(String(jsAsync.data.result)).toMatch(/darwin:42/);
+    expect(String(jsAsync.data.result)).toContain(`${process.platform}:42`);
 
     const jsReset = await callTool("js_reset", { session_id: "r1" });
     expect(jsReset.data.existed).toBe(true);

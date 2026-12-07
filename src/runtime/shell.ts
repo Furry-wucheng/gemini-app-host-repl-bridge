@@ -1,10 +1,34 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const DEFAULT_SHELL = process.env.HOST_REPL_SHELL || process.env.SHELL || "/bin/zsh";
+const IS_WIN = process.platform === "win32";
+
+function detectDefaultWindowsShell(): string {
+  try {
+    const res = spawnSync(
+      "pwsh.exe",
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"],
+      { stdio: "ignore", windowsHide: true, timeout: 5000 },
+    );
+    if (!res.error && res.status === 0) {
+      return "pwsh.exe";
+    }
+  } catch {
+    // Fall back to Windows PowerShell 5.1
+  }
+  return "powershell.exe";
+}
+
+function detectDefaultPosixShell(): string {
+  if (process.env.SHELL) return process.env.SHELL;
+  return fs.existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/bash";
+}
+
+const DEFAULT_SHELL =
+  process.env.HOST_REPL_SHELL || (IS_WIN ? detectDefaultWindowsShell() : detectDefaultPosixShell());
 const DEFAULT_CWD = process.env.HOST_REPL_DEFAULT_CWD || os.homedir();
 const DEFAULT_TIMEOUT_MS = Number(process.env.HOST_REPL_DEFAULT_TIMEOUT_MS || 30_000);
 const MAX_TIMEOUT_MS = Number(process.env.HOST_REPL_MAX_TIMEOUT_MS || 600_000);
@@ -86,11 +110,12 @@ function clamp(val: unknown, min: number, max: number, fallback: number): number
 
 function resolveCwd(requestedCwd?: string, fallbackCwd?: string): string {
   const raw = requestedCwd || fallbackCwd || DEFAULT_CWD;
-  const expanded = raw.startsWith("~/")
-    ? path.join(os.homedir(), raw.slice(2))
-    : raw === "~"
-      ? os.homedir()
-      : raw;
+  const expanded =
+    raw.startsWith("~/") || raw.startsWith("~\\")
+      ? path.join(os.homedir(), raw.slice(2))
+      : raw === "~"
+        ? os.homedir()
+        : raw;
   const resolved = path.isAbsolute(expanded)
     ? expanded
     : path.resolve(fallbackCwd || DEFAULT_CWD, expanded);
@@ -100,16 +125,69 @@ function resolveCwd(requestedCwd?: string, fallbackCwd?: string): string {
   return resolved;
 }
 
-function buildShellArgs(shellPath: string, script: string, login: boolean): string[] {
-  const base = path.basename(shellPath);
+export function isPowerShell(shellPath: string): boolean {
+  const base = path.win32.basename(shellPath).toLowerCase();
+  return (
+    base === "powershell" || base === "powershell.exe" || base === "pwsh" || base === "pwsh.exe"
+  );
+}
+
+export function isCmdExe(shellPath: string): boolean {
+  const base = path.win32.basename(shellPath).toLowerCase();
+  return base === "cmd" || base === "cmd.exe";
+}
+
+export const PS_UTF8_PREAMBLE =
+  "$ProgressPreference = 'SilentlyContinue'; " +
+  "$__utf8 = [System.Text.UTF8Encoding]::new($false); " +
+  "[Console]::InputEncoding = $__utf8; " +
+  "[Console]::OutputEncoding = $__utf8; " +
+  "$OutputEncoding = $__utf8; " +
+  "$PSDefaultParameterValues['*:Encoding'] = 'utf8';\n";
+
+export function buildShellArgs(shellPath: string, script: string, login: boolean): string[] {
+  if (isPowerShell(shellPath)) {
+    const encoded = Buffer.from(PS_UTF8_PREAMBLE + script, "utf16le").toString("base64");
+    return ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded];
+  }
+  if (isCmdExe(shellPath)) {
+    return ["/d", "/s", "/c", script];
+  }
+  const base = path.win32.basename(shellPath).toLowerCase();
   if (login && (base === "zsh" || base === "bash")) {
     return ["-lc", script];
   }
   return ["-c", script];
 }
 
+export function wrapCommandWithPwdCapture(
+  shellPath: string,
+  command: string,
+  pwdFile: string | null,
+): string {
+  if (!pwdFile) return command;
+  if (isPowerShell(shellPath)) {
+    return `try {\n${command}\n} finally { try { [System.IO.File]::WriteAllText($env:__HOST_REPL_PWD_FILE, (Get-Location).Path) } catch {} }`;
+  }
+  if (isCmdExe(shellPath)) {
+    return `${command} & (set "__rc=!ERRORLEVEL!" & cd > "%__HOST_REPL_PWD_FILE%" 2>nul & exit /b !__rc!)`;
+  }
+  return `trap 'printf "%s" "$PWD" > "$__HOST_REPL_PWD_FILE" 2>/dev/null || true' EXIT\n${command}`;
+}
+
 function killProcessGroup(pid: number | undefined, signal: NodeJS.Signals = "SIGTERM"): void {
   if (!pid) return;
+  if (IS_WIN) {
+    try {
+      spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      return;
+    } catch {
+      // fallback below
+    }
+  }
   try {
     process.kill(-pid, signal);
   } catch {
@@ -220,10 +298,7 @@ export class ShellRuntime {
         )
       : null;
 
-    // Use EXIT trap to capture final $PWD without polluting stdout/stderr or altering exit code
-    const wrappedScript = pwdFile
-      ? `trap 'printf "%s" "$PWD" > "$__HOST_REPL_PWD_FILE" 2>/dev/null || true' EXIT\n${command}`
-      : command;
+    const wrappedScript = wrapCommandWithPwdCapture(shellPath, command, pwdFile);
 
     const mergedEnv: NodeJS.ProcessEnv = {
       ...process.env,
@@ -249,7 +324,8 @@ export class ShellRuntime {
       const child = spawn(shellPath, buildShellArgs(shellPath, wrappedScript, useLogin), {
         cwd: effectiveCwd,
         env: mergedEnv,
-        detached: true,
+        detached: !IS_WIN,
+        windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
       });
 
@@ -346,7 +422,8 @@ export class ShellRuntime {
     const child = spawn(shellPath, buildShellArgs(shellPath, command, useLogin), {
       cwd: effectiveCwd,
       env: mergedEnv,
-      detached: true,
+      detached: !IS_WIN,
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
 
