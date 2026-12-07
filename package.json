@@ -1,7 +1,7 @@
 {
   "name": "gemini-mac-host-repl-bridge",
   "version": "1.0.0",
-  "description": "Zero-dependency loopback HTTP-to-stdio MCP bridge giving Gemini for Mac unsandboxed macOS shell and persistent Node.js REPL capabilities.",
+  "description": "Loopback HTTP-to-stdio MCP bridge giving Gemini for Mac unsandboxed macOS shell and persistent Node.js REPL capabilities.",
   "type": "module",
   "license": "MIT",
   "os": [
@@ -10,10 +10,22 @@
   "engines": {
     "node": ">=22"
   },
+  "bin": {
+    "host-repl-server": "./dist/cli/server.js",
+    "host-repl-bridge": "./dist/cli/bridge.js"
+  },
   "scripts": {
-    "start": "node src/server.mjs",
-    "stdio": "node src/server.mjs --stdio",
-    "test": "node test/self-test.mjs"
+    "dev": "tsx src/cli/server.ts",
+    "dev:stdio": "tsx src/cli/server.ts --stdio",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/cli/server.js",
+    "stdio": "node dist/cli/server.js --stdio",
+    "bridge": "node dist/cli/bridge.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write ."
   },
   "keywords": [
     "gemini",
@@ -24,5 +36,18 @@
     "nodejs",
     "sandbox",
     "bridge"
-  ]
+  ],
+  "dependencies": {
+    "@hono/node-server": "^1.14.0",
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "hono": "^4.7.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.0.0",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0"
+  }
 }

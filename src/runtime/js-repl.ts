@@ -10,13 +10,45 @@ const DEFAULT_TIMEOUT_MS = Number(process.env.HOST_REPL_JS_TIMEOUT_MS || 30_000)
 const MAX_TIMEOUT_MS = Number(process.env.HOST_REPL_MAX_TIMEOUT_MS || 600_000);
 const DEFAULT_MAX_OUTPUT_BYTES = Number(process.env.HOST_REPL_MAX_OUTPUT_BYTES || 65_536);
 
-function clamp(val, min, max, fallback) {
+export interface JsReplSession {
+  id: string;
+  cwd: string;
+  createdAt: number;
+  updatedAt: number;
+  evalCount: number;
+  activeLogs: string[] | null;
+  context: vm.Context;
+}
+
+export interface JsEvalParams {
+  code: string;
+  session_id?: string;
+  cwd?: string;
+  timeout_ms?: number;
+  max_output_bytes?: number;
+}
+
+export interface JsEvalResult {
+  ok: boolean;
+  session_id: string;
+  eval_count: number;
+  cwd: string;
+  duration_ms: number;
+  timed_out: boolean;
+  result: string | null;
+  result_truncated: boolean;
+  console: string;
+  console_truncated: boolean;
+  error: string | null;
+}
+
+function clamp(val: unknown, min: number, max: number, fallback: number): number {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.floor(n)));
 }
 
-function truncateText(text, maxBytes) {
+function truncateText(text: string, maxBytes: number): { text: string; truncated: boolean } {
   const buf = Buffer.from(text, "utf8");
   if (buf.length <= maxBytes) {
     return { text, truncated: false };
@@ -27,14 +59,19 @@ function truncateText(text, maxBytes) {
   };
 }
 
-function formatArgs(args) {
+function formatArgs(args: unknown[]): string {
   return args
-    .map((a) => (typeof a === "string" ? a : util.inspect(a, { depth: 4, colors: false, maxArrayLength: 100 })))
+    .map((a) =>
+      typeof a === "string" ? a : util.inspect(a, { depth: 4, colors: false, maxArrayLength: 100 }),
+    )
     .join(" ");
 }
 
-function compileScript(code, filename) {
-  const opts = {
+function compileScript(
+  code: string,
+  filename: string,
+): { script: vm.Script; wrappedAsync: boolean } {
+  const opts: vm.ScriptOptions = {
     filename,
     importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
   };
@@ -62,12 +99,14 @@ function compileScript(code, filename) {
       const lastStmt = trimmed.slice(splitIdx + 1).trim();
       if (
         lastStmt &&
-        !/^(return|const|let|var|if|for|while|do|switch|try|throw|function|class|break|continue)\b/.test(lastStmt)
+        !/^(return|const|let|var|if|for|while|do|switch|try|throw|function|class|break|continue)\b/.test(
+          lastStmt,
+        )
       ) {
         try {
           const autoReturnScript = new vm.Script(
             `(async () => {\n${prefix}\nreturn (${lastStmt});\n})()`,
-            opts
+            opts,
           );
           return { script: autoReturnScript, wrappedAsync: true };
         } catch {
@@ -82,53 +121,44 @@ function compileScript(code, filename) {
   }
 }
 
-function resolveCwd(cwd) {
+function resolveCwd(cwd?: string): string | null {
   if (!cwd) return null;
-  const expanded = cwd === "~" ? os.homedir() : cwd.startsWith("~/") ? path.join(os.homedir(), cwd.slice(2)) : cwd;
+  const expanded =
+    cwd === "~" ? os.homedir() : cwd.startsWith("~/") ? path.join(os.homedir(), cwd.slice(2)) : cwd;
   const resolved = path.resolve(expanded);
   return fs.existsSync(resolved) ? resolved : null;
 }
 
 export class JsReplRuntime {
-  constructor() {
-    // sessionId -> { id, context, cwd, createdAt, updatedAt, evalCount, activeLogs }
-    this.sessions = new Map();
-    // Serialize evals so process.chdir(session.cwd) is race-free across concurrent calls.
-    this._evalQueue = Promise.resolve();
-  }
+  private readonly sessions = new Map<string, JsReplSession>();
+  // Serialize evals so process.chdir(session.cwd) is race-free across concurrent calls.
+  private evalQueue: Promise<unknown> = Promise.resolve();
 
-  createSession(sessionId, cwd) {
+  createSession(sessionId: string, cwd?: string): JsReplSession {
     const effectiveCwd = resolveCwd(cwd) || DEFAULT_CWD;
-    const session = {
-      id: sessionId,
-      cwd: effectiveCwd,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      evalCount: 0,
-      activeLogs: null,
-      context: null,
-    };
+    const activeLogsRef: { current: string[] | null } = { current: null };
 
-    const pushLog = (level, args) => {
-      if (!session.activeLogs) return;
+    const pushLog = (level: string, args: unknown[]): void => {
+      if (!activeLogsRef.current) return;
       const line = level === "log" ? formatArgs(args) : `[${level}] ${formatArgs(args)}`;
-      session.activeLogs.push(line);
+      activeLogsRef.current.push(line);
     };
 
     const capturedConsole = {
-      log: (...args) => pushLog("log", args),
-      info: (...args) => pushLog("info", args),
-      warn: (...args) => pushLog("warn", args),
-      error: (...args) => pushLog("error", args),
-      debug: (...args) => pushLog("debug", args),
-      dir: (obj, opts) => pushLog("dir", [util.inspect(obj, { depth: 4, colors: false, ...opts })]),
-      table: (data) => pushLog("table", [util.inspect(data, { depth: 4, colors: false })]),
+      log: (...args: unknown[]) => pushLog("log", args),
+      info: (...args: unknown[]) => pushLog("info", args),
+      warn: (...args: unknown[]) => pushLog("warn", args),
+      error: (...args: unknown[]) => pushLog("error", args),
+      debug: (...args: unknown[]) => pushLog("debug", args),
+      dir: (obj: unknown, opts?: util.InspectOptions) =>
+        pushLog("dir", [util.inspect(obj, { depth: 4, colors: false, ...opts })]),
+      table: (data: unknown) => pushLog("table", [util.inspect(data, { depth: 4, colors: false })]),
       time: () => {},
       timeEnd: () => {},
       clear: () => {},
     };
 
-    const sandbox = {
+    const sandbox: Record<string, unknown> = {
       console: capturedConsole,
       process,
       Buffer,
@@ -173,33 +203,47 @@ export class JsReplRuntime {
     });
     ctx.global = ctx;
     ctx.globalThis = ctx;
-    session.context = ctx;
+
+    const session: JsReplSession = {
+      id: sessionId,
+      cwd: effectiveCwd,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      evalCount: 0,
+      get activeLogs() {
+        return activeLogsRef.current;
+      },
+      set activeLogs(logs: string[] | null) {
+        activeLogsRef.current = logs;
+      },
+      context: ctx,
+    };
 
     this.sessions.set(sessionId, session);
     return session;
   }
 
-  getSession(sessionId = "default", cwd) {
+  getSession(sessionId = "default", cwd?: string): JsReplSession {
     let session = this.sessions.get(sessionId);
     if (!session) {
       session = this.createSession(sessionId, cwd);
     } else {
       const resolved = resolveCwd(cwd);
       if (resolved) {
-        this._setSessionCwd(session, resolved);
+        this.setSessionCwd(session, resolved);
       }
     }
     return session;
   }
 
-  _setSessionCwd(session, resolved) {
+  private setSessionCwd(session: JsReplSession, resolved: string): void {
     session.cwd = resolved;
     session.context.require = module.createRequire(path.join(resolved, "__host_repl__.cjs"));
     session.context.__dirname = resolved;
     session.context.__filename = path.join(resolved, "__host_repl__.cjs");
   }
 
-  reset({ session_id = "default" } = {}) {
+  reset({ session_id = "default" }: { session_id?: string } = {}) {
     if (session_id === "*") {
       const count = this.sessions.size;
       this.sessions.clear();
@@ -209,14 +253,23 @@ export class JsReplRuntime {
     return { session_id, existed };
   }
 
-  eval(params) {
-    const run = () => this._evalSerialized(params);
-    const next = this._evalQueue.then(run, run);
-    this._evalQueue = next.then(() => {}, () => {});
+  eval(params: JsEvalParams): Promise<JsEvalResult> {
+    const run = () => this.evalSerialized(params);
+    const next = this.evalQueue.then(run, run);
+    this.evalQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
     return next;
   }
 
-  async _evalSerialized({ code, session_id = "default", cwd, timeout_ms, max_output_bytes }) {
+  private async evalSerialized({
+    code,
+    session_id = "default",
+    cwd,
+    timeout_ms,
+    max_output_bytes,
+  }: JsEvalParams): Promise<JsEvalResult> {
     if (typeof code !== "string" || !code.trim()) {
       throw new Error("Parameter 'code' must be a non-empty string.");
     }
@@ -227,14 +280,14 @@ export class JsReplRuntime {
     session.evalCount += 1;
     session.updatedAt = Date.now();
 
-    const logs = [];
+    const logs: string[] = [];
     session.activeLogs = logs;
 
     const startedAt = Date.now();
     const filename = `repl:${session.id}#${session.evalCount}.mjs`;
 
-    let value;
-    let errorText = null;
+    let value: unknown;
+    let errorText: string | null = null;
     let timedOut = false;
 
     const prevCwd = process.cwd();
@@ -245,13 +298,17 @@ export class JsReplRuntime {
         chdirApplied = true;
       }
       const { script } = compileScript(code, filename);
-      let rawResult = script.runInContext(session.context, {
+      let rawResult: unknown = script.runInContext(session.context, {
         timeout: timeoutMs,
         breakOnSigint: true,
       });
 
-      if (rawResult && (typeof rawResult === "object" || typeof rawResult === "function") && typeof rawResult.then === "function") {
-        let timer;
+      if (
+        rawResult &&
+        (typeof rawResult === "object" || typeof rawResult === "function") &&
+        typeof (rawResult as PromiseLike<unknown>).then === "function"
+      ) {
+        let timer: NodeJS.Timeout | undefined;
         try {
           rawResult = await Promise.race([
             rawResult,
@@ -263,23 +320,28 @@ export class JsReplRuntime {
             }),
           ]);
         } finally {
-          clearTimeout(timer);
+          if (timer) clearTimeout(timer);
         }
       }
 
       value = rawResult;
       session.context.$_ = value;
     } catch (err) {
-      if (err && err.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") {
+      if (
+        err &&
+        typeof err === "object" &&
+        "code" in err &&
+        (err as { code?: string }).code === "ERR_SCRIPT_EXECUTION_TIMEOUT"
+      ) {
         timedOut = true;
       }
-      errorText = err && err.stack ? err.stack : String(err);
+      errorText = err instanceof Error && err.stack ? err.stack : String(err);
     } finally {
       if (chdirApplied) {
         try {
           const afterCwd = process.cwd();
           if (afterCwd && afterCwd !== session.cwd && fs.existsSync(afterCwd)) {
-            this._setSessionCwd(session, afterCwd);
+            this.setSessionCwd(session, afterCwd);
           }
         } catch {
           // ignore if cwd became unavailable
@@ -298,9 +360,17 @@ export class JsReplRuntime {
 
     const formattedValue =
       errorText === null
-        ? util.inspect(value, { depth: 5, colors: false, maxArrayLength: 100, maxStringLength: 10_000 })
+        ? util.inspect(value, {
+            depth: 5,
+            colors: false,
+            maxArrayLength: 100,
+            maxStringLength: 10_000,
+          })
         : null;
-    const valueOut = formattedValue !== null ? truncateText(formattedValue, maxOutputBytes) : { text: null, truncated: false };
+    const valueOut =
+      formattedValue !== null
+        ? truncateText(formattedValue, maxOutputBytes)
+        : { text: null, truncated: false };
 
     return {
       ok: errorText === null,

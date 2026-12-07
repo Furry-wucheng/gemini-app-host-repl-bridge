@@ -1,0 +1,227 @@
+#!/usr/bin/env node
+import crypto from "node:crypto";
+import { serve } from "@hono/node-server";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { AuditLogger } from "../infra/audit.js";
+import { createBearerVerifier, readTokenOrThrow } from "../infra/auth.js";
+import { loadConfig } from "../infra/config.js";
+import { createMcpServer } from "../mcp/server.js";
+import { JsReplRuntime } from "../runtime/js-repl.js";
+import { ShellRuntime } from "../runtime/shell.js";
+import { hydrateProcessEnvFromUserShell, type ShellEnvStatus } from "../runtime/shell-env.js";
+
+const config = loadConfig();
+const stdioMode = process.argv.includes("--stdio");
+const startedAt = Date.now();
+
+let shellEnvStatus: ShellEnvStatus = {
+  loaded: false,
+  skipped: false,
+  shell: config.defaultShell,
+  duration_ms: 0,
+  var_count: 0,
+  error: null,
+};
+
+const shellEnvReady = hydrateProcessEnvFromUserShell({
+  shell: config.defaultShell,
+  disabled: !config.inheritShellEnv,
+  timeoutMs: config.shellEnvTimeoutMs,
+}).then((status) => {
+  shellEnvStatus = status;
+  if (!status.loaded && !status.skipped && status.error) {
+    console.error(
+      `[host-repl-mcp] Failed to inherit user shell env (${status.shell}): ${status.error}`,
+    );
+  }
+  return status;
+});
+
+const shellRuntime = new ShellRuntime({
+  isShellEnvLoaded: () => shellEnvStatus.loaded,
+});
+const jsRepl = new JsReplRuntime();
+const auditLogger = new AuditLogger(config.stateDir, config.auditEnabled);
+
+const makeMcpServer = () =>
+  createMcpServer({
+    shellRuntime,
+    jsRepl,
+    auditLogger,
+    startedAt,
+    port: stdioMode ? null : config.port,
+    shellEnvReady,
+    getShellEnvStatus: () => ({ ...shellEnvStatus }),
+  });
+
+if (stdioMode) {
+  const server = makeMcpServer();
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  process.stdin.on("close", () => {
+    shellRuntime.cleanupAll();
+    process.exit(0);
+  });
+} else {
+  let token: string;
+  try {
+    token = readTokenOrThrow(config.tokenPath);
+  } catch (err) {
+    console.error(`[host-repl-mcp] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+
+  const isAuthorized = createBearerVerifier(token);
+  const sessions = new Map<
+    string,
+    { transport: WebStandardStreamableHTTPServerTransport; server: McpServer }
+  >();
+
+  const app = new Hono();
+
+  app.use(
+    "*",
+    cors({
+      origin: "*",
+      allowMethods: ["GET", "POST", "DELETE", "OPTIONS"],
+      allowHeaders: [
+        "Content-Type",
+        "Authorization",
+        "Accept",
+        "Mcp-Session-Id",
+        "MCP-Protocol-Version",
+        "Last-Event-ID",
+      ],
+      exposeHeaders: ["Mcp-Session-Id"],
+    }),
+  );
+
+  app.get("/health", (c) =>
+    c.json({
+      ok: true,
+      transport: "streamable-http",
+      node: process.version,
+      uptime_ms: Date.now() - startedAt,
+      activeSessions: sessions.size,
+      shellEnv: { ...shellEnvStatus },
+      shell: shellRuntime.getStats(),
+      jsRepl: jsRepl.getStats(),
+    }),
+  );
+
+  app.all("/mcp", async (c) => {
+    if (!isAuthorized(c.req.header("authorization"))) {
+      return c.text("Unauthorized", 401);
+    }
+
+    const sessionId = c.req.header("mcp-session-id");
+
+    if (c.req.method === "POST") {
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        return c.json(
+          {
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32700, message: "Parse error: Invalid JSON" },
+          },
+          400,
+        );
+      }
+
+      if (sessionId) {
+        const existing = sessions.get(sessionId);
+        if (!existing) {
+          return c.json(
+            {
+              jsonrpc: "2.0",
+              id: null,
+              error: { code: -32001, message: "Session not found" },
+            },
+            404,
+          );
+        }
+        return existing.transport.handleRequest(c.req.raw, { parsedBody: body });
+      }
+
+      if (!isInitializeRequest(body)) {
+        return c.json(
+          {
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32000, message: "Bad Request: No valid session ID provided" },
+          },
+          400,
+        );
+      }
+
+      const mcpServer = makeMcpServer();
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: () => crypto.randomUUID(),
+        enableJsonResponse: true,
+        onsessioninitialized: (id) => {
+          sessions.set(id, { transport, server: mcpServer });
+        },
+        onsessionclosed: (id) => {
+          sessions.delete(id);
+        },
+      });
+
+      transport.onclose = () => {
+        if (transport.sessionId) {
+          sessions.delete(transport.sessionId);
+        }
+      };
+
+      await mcpServer.connect(transport);
+      return transport.handleRequest(c.req.raw, { parsedBody: body });
+    }
+
+    if (c.req.method === "GET" || c.req.method === "DELETE") {
+      if (!sessionId) {
+        return c.text("Missing Mcp-Session-Id header", 400);
+      }
+      const existing = sessions.get(sessionId);
+      if (!existing) {
+        return c.text("Session not found", 404);
+      }
+      return existing.transport.handleRequest(c.req.raw);
+    }
+
+    return c.text("Method Not Allowed", 405, { Allow: "GET, POST, DELETE, OPTIONS" });
+  });
+
+  const httpServer = serve(
+    {
+      fetch: app.fetch,
+      hostname: config.host,
+      port: config.port,
+    },
+    (info) => {
+      console.log(
+        `[host-repl-mcp] listening on http://${info.address}:${info.port}/mcp (Streamable HTTP)`,
+      );
+    },
+  );
+
+  const shutdown = (sig: string) => {
+    console.log(`[host-repl-mcp] shutting down (${sig})...`);
+    for (const { transport } of sessions.values()) {
+      transport.close().catch(() => {});
+    }
+    sessions.clear();
+    shellRuntime.cleanupAll();
+    httpServer.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 3000).unref();
+  };
+
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
+}

@@ -1,40 +1,41 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+#!/usr/bin/env node
 import readline from "node:readline";
+import { readTokenOrThrow } from "../infra/auth.js";
+import { loadConfig } from "../infra/config.js";
 
-const HOME = os.homedir();
-const STATE_DIR = process.env.HOST_REPL_DIR || path.join(HOME, ".local", "share", "host-repl-mcp");
-const PORT = Number(process.env.HOST_REPL_PORT || 18766);
-const URL = process.env.HOST_REPL_URL || `http://127.0.0.1:${PORT}/mcp`;
-const TOKEN = fs.readFileSync(path.join(STATE_DIR, "token"), "utf8").trim();
+const config = loadConfig();
+const token = readTokenOrThrow(config.tokenPath);
+let sessionId: string | null = null;
 
-let sessionId = null;
+interface JsonRpcMessage {
+  id?: string | number | null;
+  [key: string]: unknown;
+}
 
-const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY });
 
 rl.on("line", async (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
 
-  let msg;
+  let msg: JsonRpcMessage;
   try {
-    msg = JSON.parse(trimmed);
+    msg = JSON.parse(trimmed) as JsonRpcMessage;
   } catch {
     return;
   }
 
   try {
-    const headers = {
+    const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
-      Authorization: `Bearer ${TOKEN}`,
+      Authorization: `Bearer ${token}`,
     };
     if (sessionId) {
       headers["Mcp-Session-Id"] = sessionId;
     }
 
-    const res = await fetch(URL, {
+    const res = await fetch(config.bridgeUrl, {
       method: "POST",
       headers,
       body: JSON.stringify(msg),
@@ -51,33 +52,33 @@ rl.on("line", async (line) => {
     if (!res.ok) {
       if (msg.id !== undefined && msg.id !== null) {
         process.stdout.write(
-          JSON.stringify({
+          `${JSON.stringify({
             jsonrpc: "2.0",
             id: msg.id,
             error: {
               code: -32603,
               message: `host-repl-mcp HTTP ${res.status}: ${text.trim() || res.statusText}`,
             },
-          }) + "\n"
+          })}\n`,
         );
       }
       return;
     }
 
     if (text.trim()) {
-      process.stdout.write(text.trim() + "\n");
+      process.stdout.write(`${text.trim()}\n`);
     }
   } catch (err) {
     if (msg.id !== undefined && msg.id !== null) {
       process.stdout.write(
-        JSON.stringify({
+        `${JSON.stringify({
           jsonrpc: "2.0",
           id: msg.id,
           error: {
             code: -32603,
-            message: `host-repl-mcp bridge error: ${err?.message || err}`,
+            message: `host-repl-mcp bridge error: ${err instanceof Error ? err.message : String(err)}`,
           },
-        }) + "\n"
+        })}\n`,
       );
     }
   }
@@ -85,10 +86,10 @@ rl.on("line", async (line) => {
 
 rl.on("close", () => {
   if (!sessionId) return;
-  fetch(URL, {
+  fetch(config.bridgeUrl, {
     method: "DELETE",
     headers: {
-      Authorization: `Bearer ${TOKEN}`,
+      Authorization: `Bearer ${token}`,
       "Mcp-Session-Id": sessionId,
     },
   }).catch(() => {});

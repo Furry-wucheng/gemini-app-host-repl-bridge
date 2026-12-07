@@ -1,26 +1,40 @@
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
 
 const DEFAULT_SHELL = process.env.HOST_REPL_SHELL || process.env.SHELL || "/bin/zsh";
 const DEFAULT_TIMEOUT_MS = Number(process.env.HOST_REPL_SHELL_ENV_TIMEOUT_MS || 10_000);
 
-const VOLATILE_ENV_KEYS = new Set([
-  "PWD",
-  "OLDPWD",
-  "SHLVL",
-  "_",
-  "__HOST_REPL_NODE_BIN",
-]);
+const VOLATILE_ENV_KEYS = new Set(["PWD", "OLDPWD", "SHLVL", "_", "__HOST_REPL_NODE_BIN"]);
 
-function clamp(val, min, max, fallback) {
+export interface ShellEnvStatus {
+  loaded: boolean;
+  skipped: boolean;
+  shell: string;
+  duration_ms: number;
+  var_count: number;
+  error: string | null;
+}
+
+export interface LoadUserShellEnvResult extends ShellEnvStatus {
+  env: Record<string, string>;
+}
+
+export interface ShellEnvOptions {
+  shell?: string;
+  disabled?: boolean;
+  timeoutMs?: number;
+  targetEnv?: NodeJS.ProcessEnv;
+}
+
+function clamp(val: unknown, min: number, max: number, fallback: number): number {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.floor(n)));
 }
 
-function killProcessGroup(pid, signal = "SIGTERM") {
+function killProcessGroup(pid: number | undefined, signal: NodeJS.Signals = "SIGTERM"): void {
   if (!pid) return;
   try {
     process.kill(-pid, signal);
@@ -33,7 +47,7 @@ function killProcessGroup(pid, signal = "SIGTERM") {
   }
 }
 
-function buildProbeArgs(shellPath, startMarker, endMarker) {
+function buildProbeArgs(shellPath: string, startMarker: string, endMarker: string): string[] {
   const base = path.basename(shellPath);
   const nodeExpr = "process.stdout.write(JSON.stringify(process.env))";
 
@@ -49,7 +63,11 @@ function buildProbeArgs(shellPath, startMarker, endMarker) {
   return ["-l", "-c", script];
 }
 
-export function extractCapturedEnv(stdout, startMarker, endMarker) {
+export function extractCapturedEnv(
+  stdout: string,
+  startMarker: string,
+  endMarker: string,
+): Record<string, string> {
   const startIdx = stdout.lastIndexOf(startMarker);
   if (startIdx === -1) {
     throw new Error("Shell env probe output missing start marker");
@@ -61,13 +79,13 @@ export function extractCapturedEnv(stdout, startMarker, endMarker) {
   }
 
   const rawJson = stdout.slice(payloadStart, endIdx);
-  const parsed = JSON.parse(rawJson);
+  const parsed: unknown = JSON.parse(rawJson);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("Shell env probe returned invalid JSON object");
   }
 
-  const cleaned = {};
-  for (const [key, value] of Object.entries(parsed)) {
+  const cleaned: Record<string, string> = {};
+  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
     if (VOLATILE_ENV_KEYS.has(key)) continue;
     if (typeof value === "string") {
       cleaned[key] = value;
@@ -76,9 +94,9 @@ export function extractCapturedEnv(stdout, startMarker, endMarker) {
   return cleaned;
 }
 
-export function mergePath(capturedPath, existingPath) {
-  const merged = [];
-  const seen = new Set();
+export function mergePath(capturedPath?: string, existingPath?: string): string {
+  const merged: string[] = [];
+  const seen = new Set<string>();
   for (const source of [capturedPath, existingPath]) {
     if (typeof source !== "string" || !source) continue;
     for (const entry of source.split(":")) {
@@ -90,8 +108,11 @@ export function mergePath(capturedPath, existingPath) {
   return merged.join(":");
 }
 
-export function mergeShellEnvIntoProcessEnv(capturedEnv, targetEnv = process.env) {
-  const preservedHostRepl = {};
+export function mergeShellEnvIntoProcessEnv(
+  capturedEnv: Record<string, string>,
+  targetEnv: NodeJS.ProcessEnv = process.env,
+): number {
+  const preservedHostRepl: Record<string, string> = {};
   for (const [key, value] of Object.entries(targetEnv)) {
     if (key.startsWith("HOST_REPL_") && value !== undefined) {
       preservedHostRepl[key] = value;
@@ -102,7 +123,7 @@ export function mergeShellEnvIntoProcessEnv(capturedEnv, targetEnv = process.env
   let appliedCount = 0;
 
   for (const [key, value] of Object.entries(capturedEnv)) {
-    if (Object.prototype.hasOwnProperty.call(preservedHostRepl, key)) continue;
+    if (Object.hasOwn(preservedHostRepl, key)) continue;
     if (key === "PATH") {
       targetEnv.PATH = mergePath(value, existingPath);
     } else {
@@ -118,8 +139,11 @@ export function mergeShellEnvIntoProcessEnv(capturedEnv, targetEnv = process.env
   return appliedCount;
 }
 
-export async function loadUserShellEnv(options = {}) {
-  const shellPath = options.shell || process.env.HOST_REPL_SHELL || process.env.SHELL || DEFAULT_SHELL;
+export async function loadUserShellEnv(
+  options: ShellEnvOptions = {},
+): Promise<LoadUserShellEnvResult> {
+  const shellPath =
+    options.shell || process.env.HOST_REPL_SHELL || process.env.SHELL || DEFAULT_SHELL;
   const disabled = options.disabled ?? process.env.HOST_REPL_INHERIT_SHELL_ENV === "0";
   if (disabled) {
     return {
@@ -143,11 +167,11 @@ export async function loadUserShellEnv(options = {}) {
   return new Promise((resolve) => {
     let settled = false;
     let timedOut = false;
-    let killTimer = null;
-    const stdoutChunks = [];
-    const stderrChunks = [];
+    let killTimer: NodeJS.Timeout | null = null;
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
 
-    const finish = (result) => {
+    const finish = (result: Omit<LoadUserShellEnvResult, "shell" | "duration_ms">): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -159,7 +183,7 @@ export async function loadUserShellEnv(options = {}) {
       });
     };
 
-    let child;
+    let child: ReturnType<typeof spawn>;
     try {
       child = spawn(shellPath, args, {
         cwd: os.homedir(),
@@ -175,7 +199,7 @@ export async function loadUserShellEnv(options = {}) {
         loaded: false,
         skipped: false,
         var_count: 0,
-        error: err && err.message ? err.message : String(err),
+        error: err instanceof Error ? err.message : String(err),
         env: {},
       });
       return;
@@ -191,15 +215,15 @@ export async function loadUserShellEnv(options = {}) {
     }, timeoutMs);
     timer.unref();
 
-    child.stdout.on("data", (chunk) => stdoutChunks.push(chunk));
-    child.stderr.on("data", (chunk) => stderrChunks.push(chunk));
+    child.stdout?.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
+    child.stderr?.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
 
     child.on("error", (err) => {
       finish({
         loaded: false,
         skipped: false,
         var_count: 0,
-        error: err && err.message ? err.message : String(err),
+        error: err.message || String(err),
         env: {},
       });
     });
@@ -228,7 +252,7 @@ export async function loadUserShellEnv(options = {}) {
         });
       } catch (err) {
         const stderr = Buffer.concat(stderrChunks).toString("utf8").trim().slice(0, 300);
-        const detail = err && err.message ? err.message : String(err);
+        const detail = err instanceof Error ? err.message : String(err);
         finish({
           loaded: false,
           skipped: false,
@@ -241,7 +265,9 @@ export async function loadUserShellEnv(options = {}) {
   });
 }
 
-export async function hydrateProcessEnvFromUserShell(options = {}) {
+export async function hydrateProcessEnvFromUserShell(
+  options: ShellEnvOptions = {},
+): Promise<ShellEnvStatus> {
   const result = await loadUserShellEnv(options);
   if (result.loaded) {
     mergeShellEnvIntoProcessEnv(result.env, options.targetEnv || process.env);

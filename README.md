@@ -1,6 +1,6 @@
 # gemini-mac-host-repl-bridge
 
-Zero-dependency Node.js 22+ loopback HTTP-to-stdio MCP bridge providing host shell execution and a persistent Node.js REPL for Gemini for Mac.
+Node.js 22+ (TypeScript / ESM) loopback HTTP-to-stdio MCP bridge providing host shell execution and a persistent Node.js REPL for Gemini for Mac.
 
 ## Quick Start
 
@@ -9,7 +9,25 @@ cd /Volumes/Projects/Private/gemini-mac-host-repl-bridge
 bash scripts/install.sh
 ```
 
-Run `npm test` in a regular terminal to execute the full HTTP + bridge integration test suite.
+## Development
+
+```bash
+npm install
+npm run build
+npm test          # Vitest unit + end-to-end HTTP/bridge suite
+npm run typecheck # TypeScript strict check
+npm run lint      # Biome lint & format check
+```
+
+## Project Structure
+
+- `src/cli/server.ts`: Host daemon (Hono + MCP SDK Streamable HTTP, or `--stdio` mode)
+- `src/cli/bridge.ts`: Sandbox-side stdio-to-loopback-HTTP bridge
+- `src/mcp/server.ts`: MCP tool registration powered by `@modelcontextprotocol/sdk` & `zod`
+- `src/runtime/shell.ts`: Stateful shell sessions and background job manager
+- `src/runtime/js-repl.ts`: Persistent `vm.Context` JS REPL with serialized `cwd` isolation
+- `src/runtime/shell-env.ts`: Startup interactive login shell environment inheritance
+- `src/infra/`: Zod-validated config, Bearer token auth (`timingSafeEqual`), JSONL audit logger
 
 ## Tools
 
@@ -26,5 +44,5 @@ Run `npm test` in a regular terminal to execute the full HTTP + bridge integrati
 - State dir: `~/.local/share/host-repl-mcp` (override with `HOST_REPL_DIR`)
 - Interactive shell env inheritance: enabled by default at server startup (captures exported env and `PATH` from your interactive login shell once, e.g. `~/.zshrc`, for both `shell_exec` and `js_eval`; disable with `HOST_REPL_INHERIT_SHELL_ENV=0`, tune timeout with `HOST_REPL_SHELL_ENV_TIMEOUT_MS`)
 - Audit log: `~/.local/share/host-repl-mcp/audit.jsonl` (disable with `HOST_REPL_AUDIT=0`)
-- Direct stdio mode: `node src/server.mjs --stdio`
+- Direct stdio mode: `npm run stdio` (or `node dist/cli/server.js --stdio`)
 - Uninstall: `bash scripts/uninstall.sh`
