@@ -5,7 +5,8 @@ Node.js 22+ (TypeScript / ESM) loopback HTTP-to-stdio MCP bridge providing host 
 ## Quick Start
 
 ```bash
-cd /Volumes/Projects/Private/gemini-mac-host-repl-bridge
+git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
+cd gemini-app-host-repl-bridge
 bash scripts/install.sh
 ```
 
@@ -24,6 +25,7 @@ npm run lint      # Biome lint & format check
 - `src/cli/server.ts`: Host daemon (Hono + MCP SDK Streamable HTTP, or `--stdio` mode)
 - `src/cli/bridge.ts`: Sandbox-side stdio-to-loopback-HTTP bridge
 - `src/mcp/server.ts`: MCP tool registration powered by `@modelcontextprotocol/sdk` & `zod`
+- `src/mcp/upstream/`: Upstream MCP config, tool catalog cache, OAuth 2.1 client, and lazy connection manager
 - `src/runtime/shell.ts`: Stateful shell sessions and background job manager
 - `src/runtime/js-repl.ts`: Persistent `vm.Context` JS REPL with serialized `cwd` isolation
 - `src/runtime/shell-env.ts`: Startup interactive login shell environment inheritance
@@ -37,7 +39,6 @@ npm run lint      # Biome lint & format check
 - `js_eval`: Persistent Node.js `vm.Context` REPL supporting `require`, dynamic `import()`, `fetch`, console capture, and top-level `await` (last result in `$_`).
 - `js_reset`: Reset a JS REPL session (`*` clears all).
 - `host_status`: Inspect runtime status, active sessions, and background jobs.
-
 
 ## Upstream MCP Tools in `js_eval`
 
