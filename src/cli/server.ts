@@ -17,6 +17,7 @@ import { UpstreamMcpManager } from "../mcp/upstream/manager.js";
 import { JsReplRuntime } from "../runtime/js-repl.js";
 import { ShellRuntime } from "../runtime/shell.js";
 import { hydrateProcessEnvFromUserShell, type ShellEnvStatus } from "../runtime/shell-env.js";
+import { FleetDashboardUI } from "../ui/dashboard.js";
 
 const config = loadConfig();
 const stdioMode = process.argv.includes("--stdio");
@@ -113,6 +114,19 @@ if (stdioMode) {
   });
   const isAuthorized = (authHeader: string | undefined) =>
     verifyStaticBearer(authHeader) || inboundOAuth.verifyAccessToken(authHeader);
+  const fleetUi = new FleetDashboardUI({
+    oauthProvider: inboundOAuth,
+    nodeRegistry,
+    auditLogger,
+    staticToken: token,
+    startedAt,
+    isAuthorized,
+    getStats: () => ({
+      activeSessions: sessions.size,
+      shell: shellRuntime.getStats(),
+      jsRepl: jsRepl.getStats(),
+    }),
+  });
   const sessions = new Map<
     string,
     { transport: WebStandardStreamableHTTPServerTransport; server: McpServer }
@@ -144,6 +158,10 @@ if (stdioMode) {
   if (nodeRegistry.enabled) {
     app.route("/", nodeRegistry.createRoutes());
     nodeRegistry.startHealthProbes();
+  }
+
+  if (fleetUi.enabled) {
+    app.route("/", fleetUi.createRoutes());
   }
 
   app.get("/health", (c) =>
@@ -288,8 +306,19 @@ if (stdioMode) {
       console.log(
         `[host-repl-mcp] listening on http://${info.address}:${info.port}/mcp (Streamable HTTP)`,
       );
+      if (fleetUi.enabled) {
+        const origin =
+          inboundOAuth.getPublicUrl() ||
+          `http://${config.host === "0.0.0.0" ? "127.0.0.1" : config.host}:${info.port}`;
+        console.log(`[host-repl-mcp] Fleet Dashboard UI enabled: ${origin}/`);
+      }
     },
   );
+
+  httpServer.on("upgrade", (_req, socket) => {
+    socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+  });
 
   if (nodeRegistry.enabled && nodeRegistry.configPath) {
     process.on("SIGHUP", () => {

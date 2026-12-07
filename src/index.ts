@@ -15,3 +15,10 @@ export { UpstreamMcpManager } from "./mcp/upstream/manager.js";
 export { JsReplRuntime } from "./runtime/js-repl.js";
 export { ShellRuntime } from "./runtime/shell.js";
 export { hydrateProcessEnvFromUserShell } from "./runtime/shell-env.js";
+export {
+  FleetDashboardUI,
+  readRecentAuditEntries,
+  redactString,
+  sanitizeValue,
+} from "./ui/dashboard.js";
+export { renderDashboardPage, renderLoginPage } from "./ui/templates.js";

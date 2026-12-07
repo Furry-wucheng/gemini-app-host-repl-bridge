@@ -29,7 +29,13 @@ npm run lint      # Biome lint & format check
 - `src/runtime/shell.ts`: Stateful shell sessions and background job manager
 - `src/runtime/js-repl.ts`: Persistent `vm.Context` JS REPL with serialized `cwd` isolation
 - `src/runtime/shell-env.ts`: Startup interactive login shell environment inheritance
+- `src/cli/agent.ts`: Reverse-tunnel agent (WebSocket `/agent/ws` with automatic SSE `/agent/stream` fallback)
+- `src/hub/`: Multi-node Hub registry, HTTP/SSH node adapters, and periodic health probes
+- `src/auth/oauth-server.ts`: Built-in inbound OAuth 2.1 server (RFC 9728 / 8414 / 7591 / PKCE S256)
+- `src/ui/`: Fleet Dashboard web UI (`/`, `/login`, `/api/fleet`) with shared templates
 - `src/infra/`: Zod-validated config, Bearer token auth (`timingSafeEqual`), JSONL audit logger
+- `worker/`: Cloudflare Workers + Durable Objects serverless Hub
+- `agent-go/` & `android/`: Zero-dependency Go reverse-tunnel agent & Magisk/KernelSU module
 
 ## Tools
 
@@ -76,3 +82,29 @@ Inside `js_eval`, use the global `mcp` object (lazy-connected, cached in `cache/
 - Audit log: `~/.local/share/host-repl-mcp/audit.jsonl` (disable with `HOST_REPL_AUDIT=0`)
 - Direct stdio mode: `npm run stdio` (or `node dist/cli/server.js --stdio`)
 - Uninstall: `bash scripts/uninstall.sh`
+
+## Remote MCP (OAuth 2.1) & Fleet Dashboard
+
+Enable built-in OAuth 2.1 (RFC 9728 / RFC 8414 / RFC 7591 / PKCE S256) and the Fleet Dashboard UI (`/`, `/login`, `/api/fleet`):
+
+```bash
+HOST_REPL_OAUTH_ENABLED=1 \
+HOST_REPL_OAUTH_PASSWORD="your-strong-password" \
+HOST_REPL_PUBLIC_URL="https://your-tunnel-domain.example.com" \
+node dist/cli/server.js
+```
+
+> **Security note**: Never expose this server without HTTPS and a strong `HOST_REPL_OAUTH_PASSWORD`. Approving an OAuth client grants unsandboxed host shell and Node.js REPL access.
+
+## Multi-Node Hub Mode
+
+Run one central Hub with OAuth 2.1 and connect multiple machines (macOS, Windows, Linux servers, Android devices) behind a single MCP connector.
+
+1. Create a `nodes.json` (see `nodes.example.json`) defining `local_node` and remote `nodes` of type `agent`, `http`, or `ssh`.
+2. Start the Hub with `HOST_REPL_NODES_CONFIG=/path/to/nodes.json` (supports `SIGHUP` hot-reload and periodic SSH/HTTP health probes).
+3. Connect reverse-tunnel agents via `node dist/cli/agent.js --connect https://your-hub.example.com` (supports WebSocket `/agent/ws` with automatic SSE `/agent/stream` fallback; override with `--transport ws|sse|auto`).
+
+## Serverless Hub (Cloudflare Workers) & Android Go Agent
+
+- **Cloudflare Workers + Durable Objects Hub**: See [`worker/README.md`](worker/README.md).
+- **Android Go Agent & Magisk/KernelSU Module**: See [`android/README.md`](android/README.md).

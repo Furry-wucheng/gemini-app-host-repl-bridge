@@ -1,0 +1,6 @@
+id=host-repl-agent
+name=Host Repl Bridge Agent
+version=v1.0.1
+versionCode=101
+author=SlopCommunistCooperative
+description=Lightweight native Go reverse-tunnel agent for Gemini Host Repl Bridge (root shell via SSE).

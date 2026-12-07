@@ -21,6 +21,10 @@ export class AuditLogger {
     this.logPath = stateDir ? path.join(stateDir, "audit.jsonl") : null;
   }
 
+  getLogPath(): string | null {
+    return this.logPath;
+  }
+
   write(entry: AuditEntry): void {
     if (!this.enabled || !this.logPath) return;
     try {

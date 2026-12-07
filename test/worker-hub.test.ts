@@ -1,0 +1,456 @@
+import { DatabaseSync } from "node:sqlite";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+// @ts-expect-error Worker ESM module has no TypeScript declarations
+import { HubCore } from "../worker/src/hub-do.mjs";
+// @ts-expect-error Worker ESM module has no TypeScript declarations
+import { sha256Base64Url } from "../worker/src/utils.mjs";
+
+function createSqlAdapter() {
+  const db = new DatabaseSync(":memory:");
+  return {
+    exec(sql: string, ...params: unknown[]) {
+      if (params.length === 0 && sql.includes(";")) {
+        const stmts = sql
+          .split(";")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (stmts.length > 1) {
+          for (const stmt of stmts) db.exec(stmt);
+          return { toArray: () => [] };
+        }
+      }
+      const trimmed = sql.trim();
+      const stmt = db.prepare(trimmed);
+      if (/^SELECT/i.test(trimmed)) {
+        const rows = stmt.all(...(params as never[]));
+        return { toArray: () => rows };
+      }
+      stmt.run(...(params as never[]));
+      return { toArray: () => [] };
+    },
+  };
+}
+
+class MockSocket {
+  peer: MockSocket | null = null;
+  attachment: unknown = null;
+  closed = false;
+  messages: string[] = [];
+  onMessage: ((data: string) => void) | null = null;
+  onClose: ((code: number, reason: string) => void) | null = null;
+
+  send(data: string) {
+    if (this.closed) throw new Error("Socket closed");
+    if (this.peer) {
+      this.peer.messages.push(data);
+      if (this.peer.onMessage) this.peer.onMessage(data);
+    }
+  }
+
+  close(code = 1000, reason = "") {
+    if (this.closed) return;
+    this.closed = true;
+    if (this.onClose) this.onClose(code, reason);
+    if (this.peer && !this.peer.closed) {
+      this.peer.closed = true;
+      if (this.peer.onClose) this.peer.onClose(code, reason);
+    }
+  }
+
+  serializeAttachment(obj: unknown) {
+    this.attachment = JSON.parse(JSON.stringify(obj));
+  }
+
+  deserializeAttachment() {
+    return this.attachment;
+  }
+}
+
+class MockWebSocketPair {
+  0: MockSocket;
+  1: MockSocket;
+  constructor() {
+    const client = new MockSocket();
+    const server = new MockSocket();
+    client.peer = server;
+    server.peer = client;
+    this[0] = client;
+    this[1] = server;
+  }
+}
+
+interface MockHubRef {
+  webSocketMessage(ws: MockSocket, data: string): void;
+  webSocketClose(ws: MockSocket): void;
+}
+
+function createMockCtx() {
+  const socketsByTag = new Map<string, Set<MockSocket>>();
+  let hubRef: MockHubRef | null = null;
+  return {
+    storage: { sql: createSqlAdapter() },
+    setHub(h: MockHubRef) {
+      hubRef = h;
+    },
+    setWebSocketAutoResponse() {},
+    acceptWebSocket(ws: MockSocket, tags: string[] = []) {
+      for (const tag of tags) {
+        if (!socketsByTag.has(tag)) socketsByTag.set(tag, new Set());
+        socketsByTag.get(tag)?.add(ws);
+      }
+      ws.onMessage = (data) => hubRef?.webSocketMessage(ws, data);
+      ws.onClose = () => {
+        for (const tag of tags) socketsByTag.get(tag)?.delete(ws);
+        hubRef?.webSocketClose(ws);
+      };
+    },
+    getWebSockets(tag: string) {
+      return Array.from(socketsByTag.get(tag) || []).filter((s) => !s.closed);
+    },
+  };
+}
+
+describe("Cloudflare Worker Hub (HubCore)", () => {
+  const g = globalThis as Record<string, unknown>;
+  const origResponse = globalThis.Response;
+  const origWsPair = g.WebSocketPair;
+  const origWsReqResPair = g.WebSocketRequestResponsePair;
+
+  beforeAll(() => {
+    g.WebSocketPair = MockWebSocketPair;
+    g.WebSocketRequestResponsePair = class {
+      request: string;
+      response: string;
+      constructor(req: string, res: string) {
+        this.request = req;
+        this.response = res;
+      }
+    };
+    g.Response = class MockResponse extends origResponse {
+      private _status: number | null;
+      webSocket?: MockSocket;
+      constructor(body?: BodyInit | null, init?: ResponseInit & { webSocket?: MockSocket }) {
+        if (init && init.status === 101 && init.webSocket) {
+          super(null, { status: 200 });
+          this._status = 101;
+          this.webSocket = init.webSocket;
+        } else {
+          super(body, init);
+          this._status = null;
+        }
+      }
+      override get status() {
+        return this._status ?? super.status;
+      }
+    };
+  });
+
+  afterAll(() => {
+    g.Response = origResponse;
+    if (origWsPair === undefined) delete g.WebSocketPair;
+    else g.WebSocketPair = origWsPair;
+    if (origWsReqResPair === undefined) delete g.WebSocketRequestResponsePair;
+    else g.WebSocketRequestResponsePair = origWsReqResPair;
+  });
+
+  it("supports OAuth 2.1, WebSocket agent transport, MCP dispatch, offline cache, and Fleet Dashboard", async () => {
+    const ctx = createMockCtx();
+    const env = {
+      OAUTH_ENABLED: "1",
+      OAUTH_PASSWORD: "super-secret-password",
+      HOST_REPL_TOKEN: "static-admin-token",
+      NODES_CONFIG: JSON.stringify({
+        default_node: "mac",
+        local_node: { id: "ignored-local" },
+        nodes: [
+          {
+            id: "mac",
+            type: "agent",
+            token: "mac-agent-secret",
+            description: "MacBook",
+            tags: ["macos"],
+          },
+          { id: "ssh-box", type: "ssh", target: "user@example.com" },
+        ],
+      }),
+    };
+
+    const hub = new HubCore(ctx, env);
+    ctx.setHub(hub);
+
+    const req = (pathname: string, init: RequestInit = {}) =>
+      new Request(`https://hub.example.workers.dev${pathname}`, init);
+
+    // 1. Health & config warnings
+    const healthRes = await hub.fetch(req("/health"));
+    expect(healthRes.status).toBe(200);
+    const health = await healthRes.json();
+    expect(health.ok).toBe(true);
+    expect(health.runtime).toBe("cloudflare-workers-do");
+    expect(health.hub.total_nodes).toBe(1);
+    expect(health.hub.default_node).toBe("mac");
+    expect(health.hub.warnings.length).toBe(2);
+
+    // 2. Unauthorized /mcp returns 401 + WWW-Authenticate
+    const unauthRes = await hub.fetch(req("/mcp", { method: "POST", body: "{}" }));
+    expect(unauthRes.status).toBe(401);
+    expect(unauthRes.headers.get("www-authenticate") || "").toMatch(/oauth-protected-resource/);
+
+    // 3. Full OAuth 2.1 flow
+    const metaRes = await hub.fetch(req("/.well-known/oauth-authorization-server"));
+    expect(metaRes.status).toBe(200);
+    const meta = await metaRes.json();
+    expect(meta.token_endpoint).toBe("https://hub.example.workers.dev/oauth/token");
+
+    const regRes = await hub.fetch(
+      req("/oauth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_name: "Gemini Test Client",
+          redirect_uris: ["https://client.example.com/cb"],
+          token_endpoint_auth_method: "none",
+        }),
+      }),
+    );
+    expect(regRes.status).toBe(201);
+    const client = await regRes.json();
+    expect(client.client_id.startsWith("mcp_")).toBe(true);
+
+    const codeVerifier = "test_pkce_verifier_string_1234567890_abcdef";
+    const codeChallenge = await sha256Base64Url(codeVerifier);
+
+    const authGetRes = await hub.fetch(
+      req(
+        `/oauth/authorize?client_id=${encodeURIComponent(client.client_id)}&redirect_uri=${encodeURIComponent(
+          "https://client.example.com/cb",
+        )}&response_type=code&code_challenge=${encodeURIComponent(codeChallenge)}&code_challenge_method=S256&state=xyz`,
+      ),
+    );
+    expect(authGetRes.status).toBe(200);
+    const html = await authGetRes.text();
+    const csrfMatch = html.match(/name="csrf_token"\s+value="([^"]+)"/);
+    expect(csrfMatch).toBeTruthy();
+    const csrfToken = csrfMatch?.[1] || "";
+
+    const authPostRes = await hub.fetch(
+      req("/oauth/authorize", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          csrf_token: csrfToken,
+          client_id: client.client_id,
+          redirect_uri: "https://client.example.com/cb",
+          response_type: "code",
+          code_challenge: codeChallenge,
+          code_challenge_method: "S256",
+          state: "xyz",
+          scope: "mcp:tools",
+          password: "super-secret-password",
+          decision: "approve",
+        }),
+      }),
+    );
+    expect(authPostRes.status).toBe(302);
+    const redirectUrl = new URL(authPostRes.headers.get("location") || "");
+    const authCode = redirectUrl.searchParams.get("code") || "";
+    expect(authCode).toBeTruthy();
+    expect(redirectUrl.searchParams.get("state")).toBe("xyz");
+
+    const tokenRes = await hub.fetch(
+      req("/oauth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: authCode,
+          redirect_uri: "https://client.example.com/cb",
+          client_id: client.client_id,
+          code_verifier: codeVerifier,
+        }),
+      }),
+    );
+    expect(tokenRes.status).toBe(200);
+    const tokens = await tokenRes.json();
+    expect(tokens.access_token).toBeTruthy();
+    expect(tokens.refresh_token).toBeTruthy();
+
+    // 4. WebSocket agent upgrade + ping/pong + ready frame
+    const badWs = await hub.fetch(
+      req("/agent/ws", { headers: { Upgrade: "websocket", Authorization: "Bearer wrong" } }),
+    );
+    expect(badWs.status).toBe(401);
+
+    const nodeInfoB64 = Buffer.from(
+      JSON.stringify({
+        platform: "darwin",
+        arch: "arm64",
+        hostname: "test-mac",
+        default_shell: "/bin/zsh",
+      }),
+      "utf8",
+    ).toString("base64");
+
+    const wsRes = await hub.fetch(
+      req("/agent/ws", {
+        headers: {
+          Upgrade: "websocket",
+          Authorization: "Bearer mac-agent-secret",
+          "X-Node-Id": "mac",
+          "X-Node-Info": nodeInfoB64,
+        },
+      }),
+    );
+    expect(wsRes.status).toBe(101);
+    const agentClientWs = wsRes.webSocket as MockSocket;
+    const readyMsg = JSON.parse(agentClientWs.messages.shift() || "{}");
+    expect(readyMsg.type).toBe("ready");
+    expect(readyMsg.node_id).toBe("mac");
+
+    agentClientWs.send("ping");
+    expect(agentClientWs.messages.shift()).toBe("pong");
+
+    agentClientWs.onMessage = (raw: string) => {
+      const msg = JSON.parse(raw);
+      if (msg.type === "call") {
+        agentClientWs.send(
+          JSON.stringify({
+            type: "result",
+            req_id: msg.req_id,
+            ok: true,
+            mcpResult: {
+              isError: false,
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({ ok: true, stdout: `ran:${msg.args.command}` }),
+                },
+              ],
+            },
+          }),
+        );
+      }
+    };
+
+    // 5. MCP initialize, list_nodes, and shell_exec dispatch
+    const mcpCall = async (body: unknown, extraHeaders: Record<string, string> = {}) => {
+      const res = await hub.fetch(
+        req("/mcp", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${tokens.access_token}`,
+            "Content-Type": "application/json",
+            ...extraHeaders,
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+      return { res, json: res.status === 202 ? null : await res.json() };
+    };
+
+    const init = await mcpCall({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+    expect(init.res.status).toBe(200);
+    const sessionId = init.res.headers.get("mcp-session-id") || "";
+    expect(sessionId).toBeTruthy();
+
+    const list = await mcpCall(
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "list_nodes", arguments: {} },
+      },
+      { "Mcp-Session-Id": sessionId },
+    );
+    const listPayload = JSON.parse(list.json.result.content[0].text);
+    expect(listPayload.online_nodes).toBe(1);
+    expect(listPayload.nodes[0].hostname).toBe("test-mac");
+
+    const exec = await mcpCall(
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "shell_exec", arguments: { node: "mac", command: "whoami" } },
+      },
+      { "Mcp-Session-Id": sessionId },
+    );
+    expect(exec.json.result.isError).toBe(false);
+    const execOut = JSON.parse(exec.json.result.content[0].text);
+    expect(execOut.stdout).toBe("ran:whoami");
+
+    // 6. Disconnect agent -> offline error & cached node info preserved
+    agentClientWs.close();
+    const offlineExec = await mcpCall(
+      {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "shell_exec", arguments: { command: "whoami" } },
+      },
+      { "Mcp-Session-Id": sessionId },
+    );
+    expect(offlineExec.json.result.isError).toBe(true);
+    expect(offlineExec.json.result.content[0].text).toMatch(/currently offline/);
+
+    const listAfter = await mcpCall({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: { name: "list_nodes", arguments: {} },
+    });
+    const listAfterPayload = JSON.parse(listAfter.json.result.content[0].text);
+    expect(listAfterPayload.online_nodes).toBe(0);
+    expect(listAfterPayload.nodes[0].hostname).toBe("test-mac");
+
+    // 7. Dashboard /login, /, and /api/fleet
+    const loginPageRes = await hub.fetch(req("/login"));
+    expect(loginPageRes.status).toBe(200);
+    expect(await loginPageRes.text()).toContain("Host REPL Fleet");
+
+    const fleetRes = await hub.fetch(
+      req("/api/fleet", { headers: { Authorization: "Bearer static-admin-token" } }),
+    );
+    expect(fleetRes.status).toBe(200);
+    const fleet = await fleetRes.json();
+    expect(fleet.nodes.length).toBe(1);
+    expect(fleet.audit.length).toBeGreaterThanOrEqual(3);
+
+    // 8. Refresh token rotation & revoke
+    const refreshRes = await hub.fetch(
+      req("/oauth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: tokens.refresh_token,
+          client_id: client.client_id,
+        }),
+      }),
+    );
+    expect(refreshRes.status).toBe(200);
+    const refreshed = await refreshRes.json();
+    expect(refreshed.refresh_token).not.toBe(tokens.refresh_token);
+
+    const revokeRes = await hub.fetch(
+      req("/oauth/revoke", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ token: refreshed.access_token }),
+      }),
+    );
+    expect(revokeRes.status).toBe(200);
+
+    const revokedCheck = await hub.fetch(
+      req("/mcp", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${refreshed.access_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "ping" }),
+      }),
+    );
+    expect(revokedCheck.status).toBe(401);
+  });
+});

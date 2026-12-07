@@ -4,3 +4,6 @@ dist/
 *.log
 *.jsonl
 token
+android/magisk-module/bin/host-repl-agent
+.wrangler/
+.dev.vars

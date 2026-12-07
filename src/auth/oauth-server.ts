@@ -267,6 +267,32 @@ export class InboundOAuthServer {
     return `Bearer resource_metadata="${this.getOrigin(c)}/.well-known/oauth-protected-resource"`;
   }
 
+  getPassword(): string {
+    return this.password;
+  }
+
+  getPublicUrl(): string | undefined {
+    return this.publicUrl;
+  }
+
+  getStats() {
+    const now = Date.now();
+    let activeAccess = 0;
+    for (const v of this.accessTokens.values()) {
+      if (v.expires_at > now) activeAccess++;
+    }
+    let activeRefresh = 0;
+    for (const v of this.refreshTokens.values()) {
+      if (v.expires_at > now) activeRefresh++;
+    }
+    return {
+      enabled: this.enabled,
+      registered_clients: this.clients.size,
+      active_access_tokens: activeAccess,
+      active_refresh_tokens: activeRefresh,
+    };
+  }
+
   verifyAccessToken(authHeader: string | undefined): boolean {
     if (!this.enabled || !authHeader) return false;
     const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
