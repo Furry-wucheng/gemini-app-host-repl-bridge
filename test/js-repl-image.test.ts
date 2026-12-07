@@ -33,7 +33,7 @@ describe("js_eval emitImage and upstream image auto-save", () => {
     const jsRepl = new JsReplRuntime();
     const callTool = createLocalToolExecutor({ shellRuntime, jsRepl });
 
-    const res = await callTool("js_eval", { code: "1 + 2" });
+    const res = await callTool("js_eval", { session_id: "img-test-1", code: "1 + 2" });
     expect(res.isError).toBe(false);
     expect(res.content).toHaveLength(1);
     expect(res.content[0]?.type).toBe("text");
@@ -52,6 +52,7 @@ describe("js_eval emitImage and upstream image auto-save", () => {
     const callTool = createLocalToolExecutor({ shellRuntime, jsRepl });
 
     const res = await callTool("js_eval", {
+      session_id: "img-test-2",
       cwd: dir,
       code: `
         const a = emitImage("./sample.png");
@@ -75,7 +76,7 @@ describe("js_eval emitImage and upstream image auto-save", () => {
     expect(img2).toEqual({ type: "image", data: SAMPLE_PNG_BASE64, mimeType: "image/png" });
 
     // Next eval should not retain previous images
-    const nextRes = await callTool("js_eval", { code: "'clean'" });
+    const nextRes = await callTool("js_eval", { session_id: "img-test-2", code: "'clean'" });
     expect(nextRes.content).toHaveLength(1);
     shellRuntime.cleanupAll();
   });
@@ -104,6 +105,7 @@ describe("js_eval emitImage and upstream image auto-save", () => {
 
     // 1. Without emitImage: image is saved to disk, zero image blocks attached
     const savedOnly = await callTool("js_eval", {
+      session_id: "img-test-3",
       code: `
         const r = await mcp.cua.screenshot();
         r;
@@ -117,6 +119,7 @@ describe("js_eval emitImage and upstream image auto-save", () => {
 
     // 2. With emitImage(r.images[0]): image block is attached in the same js_eval call
     const withImage = await callTool("js_eval", {
+      session_id: "img-test-3",
       code: `
         const r = await mcp.cua.screenshot();
         emitImage(r.images[0]);

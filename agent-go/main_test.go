@@ -55,8 +55,16 @@ func TestShellExecAndSession(t *testing.T) {
 		t.Fatalf("expected inherited env bar42, got %q", stdout2)
 	}
 
+	// Reset session requires non-empty session_id
+	if _, err := rt.ResetSession(""); err == nil {
+		t.Fatalf("expected error for empty session_id")
+	}
+
 	// Reset session
-	resetRes := rt.ResetSession("s1")
+	resetRes, err := rt.ResetSession("s1")
+	if err != nil {
+		t.Fatalf("reset session failed: %v", err)
+	}
 	if existed, _ := resetRes["existed"].(bool); !existed {
 		t.Fatalf("expected existed=true, got %+v", resetRes)
 	}

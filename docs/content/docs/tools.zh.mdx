@@ -41,7 +41,7 @@ Host REPL Bridge 提供 8 个核心 MCP 工具。多节点 Hub 模式额外提�
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
 | `code` | `string`（必填） | REPL 执行这段 JavaScript 代码。 |
-| `session_id` | `string` | 服务端在该会话 ID 下持久化变量（默认 `"default"`）。 |
+| `session_id` | `string`（必填） | 服务端在该可辨别会话 ID 下持久化变量。多个 Agent 使用同一 `session_id` 时共享同一 VM 上下文。 |
 | `cwd` | `string` | REPL 将 `process.cwd()` 和相对 `require()` 路径设置为该目录。 |
 | `timeout_ms` | `number` | 服务端在超过该毫秒数后中止执行（默认 `30000`，上限 `600000`）。 |
 | `max_output_bytes` | `number` | 服务端将返回值和控制台输出各自限制为该字节数（默认 `65536`）。 |

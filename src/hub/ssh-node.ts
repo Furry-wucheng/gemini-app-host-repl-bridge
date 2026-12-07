@@ -67,8 +67,26 @@ export class SshNodeExecutor {
     args: Record<string, unknown>,
   ): Promise<CallToolResult> {
     if (toolName === "shell_session_reset") {
-      const sid =
-        typeof args.session_id === "string" && args.session_id ? args.session_id : "default";
+      const sid = typeof args.session_id === "string" ? args.session_id.trim() : "";
+      if (!sid) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                {
+                  ok: false,
+                  node: cfg.id,
+                  error: "Parameter 'session_id' must be a non-empty string.",
+                },
+                null,
+                2,
+              ),
+            },
+          ],
+        };
+      }
       if (sid === "*") {
         let cleared = 0;
         for (const k of Array.from(this.sessions.keys())) {

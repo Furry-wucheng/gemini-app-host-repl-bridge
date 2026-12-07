@@ -37,7 +37,7 @@ export interface JsReplSession {
 
 export interface JsEvalParams {
   code: string;
-  session_id?: string;
+  session_id: string;
   cwd?: string;
   timeout_ms?: number;
   max_output_bytes?: number;
@@ -331,7 +331,7 @@ export class JsReplRuntime {
     return session;
   }
 
-  getSession(sessionId = "default", cwd?: string): JsReplSession {
+  getSession(sessionId: string, cwd?: string): JsReplSession {
     let session = this.sessions.get(sessionId);
     if (!session) {
       session = this.createSession(sessionId, cwd);
@@ -351,7 +351,10 @@ export class JsReplRuntime {
     session.context.__filename = path.join(resolved, "__host_repl__.cjs");
   }
 
-  reset({ session_id = "default" }: { session_id?: string } = {}) {
+  reset({ session_id }: { session_id: string }) {
+    if (typeof session_id !== "string" || !session_id.trim()) {
+      throw new Error("Parameter 'session_id' must be a non-empty string.");
+    }
     if (session_id === "*") {
       const count = this.sessions.size;
       this.sessions.clear();
@@ -373,13 +376,16 @@ export class JsReplRuntime {
 
   private async evalSerialized({
     code,
-    session_id = "default",
+    session_id,
     cwd,
     timeout_ms,
     max_output_bytes,
   }: JsEvalParams): Promise<JsEvalResult> {
     if (typeof code !== "string" || !code.trim()) {
       throw new Error("Parameter 'code' must be a non-empty string.");
+    }
+    if (typeof session_id !== "string" || !session_id.trim()) {
+      throw new Error("Parameter 'session_id' must be a non-empty string.");
     }
 
     const timeoutMs = clamp(timeout_ms, 500, MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS);
