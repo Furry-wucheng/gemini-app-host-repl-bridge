@@ -1,5 +1,5 @@
+import { renderDashboardPage, renderLoginPage } from "../../src/ui-templates.mjs";
 import {
-  escapeHtml,
   htmlResponse,
   jsonResponse,
   parseCookies,
@@ -9,7 +9,7 @@ import {
 } from "./utils.mjs";
 
 const SESSION_COOKIE = "host_repl_ui_session";
-const SESSION_TTL_MS = 7 * 24 * 3600 * 1000;
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 export class WorkerDashboardUI {
   constructor({ sql, env, isBearerAuthorized, getFleetData }) {
@@ -17,7 +17,12 @@ export class WorkerDashboardUI {
     this.env = env;
     this.isBearerAuthorized = isBearerAuthorized;
     this.getFleetData = getFleetData;
-    this.password = env.OAUTH_PASSWORD ? String(env.OAUTH_PASSWORD) : "";
+    this.oauthEnabled = env.OAUTH_ENABLED !== "0";
+    this.password = env.OAUTH_PASSWORD
+      ? String(env.OAUTH_PASSWORD)
+      : env.HOST_REPL_TOKEN
+        ? String(env.HOST_REPL_TOKEN).trim()
+        : "";
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS ui_sessions (
         token_hash TEXT PRIMARY KEY,
@@ -44,15 +49,44 @@ export class WorkerDashboardUI {
     const { pathname } = url;
 
     if (pathname === "/login" && request.method === "GET") {
-      return this._renderLogin("");
+      if (await this._isCookieAuthed(request)) {
+        return Response.redirect(new URL("/", url).toString(), 302);
+      }
+      return htmlResponse(renderLoginPage({ oauthEnabled: this.oauthEnabled }));
     }
 
     if (pathname === "/login" && request.method === "POST") {
-      const form = new URLSearchParams(await request.text());
-      const submitted = form.get("password") || "";
-      if (!this.password || !timingSafeEqualStr(submitted, this.password)) {
-        return this._renderLogin("Invalid password.", 401);
+      const ct = (request.headers.get("content-type") || "").toLowerCase();
+      let submitted = "";
+      if (ct.includes("application/json")) {
+        try {
+          submitted = String((await request.json())?.password || "");
+        } catch {
+          submitted = "";
+        }
+      } else {
+        submitted = new URLSearchParams(await request.text()).get("password") || "";
       }
+
+      if (!this.password) {
+        return htmlResponse(
+          renderLoginPage({
+            errorMsg: "Authentication password is not configured.",
+            oauthEnabled: this.oauthEnabled,
+          }),
+          503
+        );
+      }
+      if (!timingSafeEqualStr(submitted, this.password)) {
+        return htmlResponse(
+          renderLoginPage({
+            errorMsg: "Invalid password. Please try again.",
+            oauthEnabled: this.oauthEnabled,
+          }),
+          403
+        );
+      }
+
       const raw = randomUrlSafe(32);
       const hash = await sha256Hex(raw);
       this.sql.exec("DELETE FROM ui_sessions WHERE expires_at <= ?", Date.now());
@@ -100,132 +134,9 @@ export class WorkerDashboardUI {
       if (!authed) {
         return Response.redirect(new URL("/login", url).toString(), 302);
       }
-      return this._renderDashboard();
+      return htmlResponse(renderDashboardPage());
     }
 
     return null;
-  }
-
-  _renderLogin(errorMsg = "", status = 200) {
-    return htmlResponse(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Host REPL Hub · Login</title>
-<style>
-  :root { color-scheme: dark; }
-  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#090d16; color:#e5e7eb; font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif; padding:24px; }
-  .card { width:100%; max-width:380px; background:#111827; border:1px solid #1f2937; border-radius:16px; padding:28px; box-shadow:0 20px 50px rgba(0,0,0,.45); }
-  h1 { margin:0 0 6px; font-size:20px; }
-  p { margin:0 0 18px; font-size:13px; color:#9ca3af; }
-  .err { background:#3f1519; border:1px solid #7f1d1d; color:#fecaca; padding:10px 12px; border-radius:8px; font-size:13px; margin-bottom:14px; }
-  input { width:100%; box-sizing:border-box; padding:10px 12px; border-radius:8px; border:1px solid #374151; background:#0b1220; color:#f9fafb; font-size:14px; margin-bottom:14px; }
-  button { width:100%; padding:10px 14px; border-radius:8px; border:none; background:#3b82f6; color:#fff; font-size:14px; font-weight:600; cursor:pointer; }
-</style>
-</head>
-<body>
-  <div class="card">
-    <h1>Host REPL Hub</h1>
-    <p>Cloudflare Workers + Durable Objects Fleet Dashboard</p>
-    ${errorMsg ? `<div class="err">${escapeHtml(errorMsg)}</div>` : ""}
-    <form method="POST" action="/login">
-      <input name="password" type="password" placeholder="Hub OAuth password" required autofocus />
-      <button type="submit">Sign In</button>
-    </form>
-  </div>
-</body>
-</html>`, status);
-  }
-
-  _renderDashboard() {
-    return htmlResponse(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Host REPL Hub · Fleet Dashboard</title>
-<style>
-  :root { color-scheme: dark; }
-  body { margin:0; background:#090d16; color:#e5e7eb; font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif; }
-  header { display:flex; justify-content:space-between; align-items:center; padding:16px 24px; border-bottom:1px solid #1f2937; background:#0d1322; }
-  header h1 { margin:0; font-size:18px; }
-  header .sub { font-size:12px; color:#9ca3af; }
-  main { max-width:1100px; margin:24px auto; padding:0 20px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:16px; margin-bottom:28px; }
-  .card { background:#111827; border:1px solid #1f2937; border-radius:12px; padding:16px; }
-  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; }
-  .badge { font-size:11px; padding:2px 8px; border-radius:999px; font-weight:600; }
-  .on { background:#064e3b; color:#6ee7b7; }
-  .off { background:#3f1519; color:#fca5a5; }
-  .meta { font-size:12px; color:#9ca3af; margin-top:8px; line-height:1.6; }
-  table { width:100%; border-collapse:collapse; font-size:12px; background:#111827; border:1px solid #1f2937; border-radius:12px; overflow:hidden; }
-  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid #1f2937; }
-  th { color:#9ca3af; font-weight:600; }
-  button { background:#1f2937; color:#e5e7eb; border:1px solid #374151; border-radius:8px; padding:6px 12px; cursor:pointer; font-size:12px; }
-</style>
-</head>
-<body>
-  <header>
-    <div>
-      <h1>Host REPL Hub</h1>
-      <div class="sub" id="summary">Loading fleet...</div>
-    </div>
-    <form method="POST" action="/logout"><button type="submit">Sign out</button></form>
-  </header>
-  <main>
-    <h2>Nodes</h2>
-    <div class="grid" id="nodes"></div>
-    <h2>Recent Audit</h2>
-    <table>
-      <thead><tr><th>Time</th><th>Event / Tool</th><th>Node</th><th>Status</th><th>Details</th></tr></thead>
-      <tbody id="audit"></tbody>
-    </table>
-  </main>
-<script>
-async function refresh() {
-  const res = await fetch('/api/fleet');
-  if (res.status === 401) { location.href = '/login'; return; }
-  const data = await res.json();
-  document.getElementById('summary').textContent =
-    'Online ' + data.hub.online_nodes + '/' + data.hub.total_nodes +
-    ' · Default: ' + (data.hub.default_node || 'none') +
-    ' · OAuth tokens: ' + data.oauth.activeAccessTokens;
-
-  const nodesEl = document.getElementById('nodes');
-  nodesEl.innerHTML = '';
-  for (const n of data.nodes) {
-    const card = document.createElement('div');
-    card.className = 'card';
-    card.innerHTML =
-      '<div class="row"><strong>' + n.id + (n.is_default ? ' ★' : '') + '</strong>' +
-      '<span class="badge ' + (n.online ? 'on' : 'off') + '">' + (n.online ? 'ONLINE' : 'OFFLINE') + '</span></div>' +
-      '<div class="meta">Type: ' + n.type +
-      '<br>Platform: ' + (n.platform || '-') + ' / ' + (n.arch || '-') +
-      '<br>Host: ' + (n.hostname || '-') +
-      '<br>Shell: ' + (n.default_shell || '-') +
-      (n.description ? '<br>' + n.description : '') + '</div>';
-    nodesEl.appendChild(card);
-  }
-
-  const auditEl = document.getElementById('audit');
-  auditEl.innerHTML = '';
-  for (const a of (data.audit || [])) {
-    const tr = document.createElement('tr');
-    const detail = a.args ? JSON.stringify(a.args) : (a.error || a.client_id || '');
-    tr.innerHTML =
-      '<td>' + new Date(a.ts).toLocaleTimeString() + '</td>' +
-      '<td>' + (a.tool || a.event || '-') + '</td>' +
-      '<td>' + (a.node || '-') + '</td>' +
-      '<td>' + (a.ok === false ? 'ERR' : 'OK') + '</td>' +
-      '<td><code>' + detail.slice(0, 120) + '</code></td>';
-    auditEl.appendChild(tr);
-  }
-}
-refresh();
-setInterval(refresh, 5000);
-</script>
-</body>
-</html>`);
   }
 }

@@ -44,15 +44,32 @@ export class HubCore {
       sql: this.sql,
       env,
       isBearerAuthorized: (req) => this.isAuthorized(req),
-      getFleetData: () => ({
-        ok: true,
-        runtime: "cloudflare-workers-do",
-        uptime_ms: Date.now() - this.startedAt,
-        hub: this.getHubSummary(),
-        oauth: this.oauth.getStats(),
-        nodes: this.listNodes().nodes,
-        audit: this.getRecentAudit(50),
-      }),
+      getFleetData: () => {
+        const listed = this.listNodes();
+        return {
+          ok: true,
+          now: Date.now(),
+          runtime: "cloudflare-workers-do",
+          hub: {
+            enabled: true,
+            default_node: listed.default_node,
+            total_nodes: listed.total_nodes,
+            online_nodes: listed.online_nodes,
+            hostname: "cloudflare-workers-do",
+            platform: "workers",
+            arch: "v8",
+            node_version: "CF Workers DO",
+            uptime_ms: Date.now() - this.startedAt,
+            active_sessions: 0,
+            active_sse_streams: 0,
+            shell: null,
+            js_repl: null,
+            oauth: this.oauth.getStats(),
+          },
+          nodes: listed.nodes,
+          audit: this.getRecentAudit(50),
+        };
+      },
     });
   }
 
@@ -148,7 +165,7 @@ export class HubCore {
       this.sql.exec(
         "INSERT INTO audit_log (ts, payload_json) VALUES (?, ?)",
         ts,
-        JSON.stringify({ ts, ...entry })
+        JSON.stringify({ ts: new Date(ts).toISOString(), ...entry })
       );
       this.sql.exec(
         `DELETE FROM audit_log WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT ?)`,
@@ -262,7 +279,7 @@ export class HubCore {
           hostname: info?.hostname || null,
           node_version: info?.node_version || null,
           default_shell: info?.default_shell || null,
-          connected_at: att?.connectedAt || null,
+          connected_at: att?.connectedAt ? new Date(att.connectedAt).toISOString() : null,
           capabilities: caps,
         });
       } else if (cfg.type === "http") {
