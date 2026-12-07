@@ -149,9 +149,15 @@ export async function runAgentClient({
       let pingTimer = null;
       let idleTimer = null;
 
-      const ws = new WebSocket(wsUrl, {
-        headers: buildHeaders(),
-      });
+      let ws;
+      try {
+        ws = new WebSocket(wsUrl, {
+          headers: buildHeaders(),
+        });
+      } catch (err) {
+        resolve({ opened: false, error: err });
+        return;
+      }
       activeWs = ws;
 
       const clearTimers = () => {
