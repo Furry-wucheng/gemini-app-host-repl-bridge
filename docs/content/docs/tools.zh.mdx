@@ -48,6 +48,8 @@ Host REPL Bridge 提供 8 个核心 MCP 工具。多节点 Hub 模式额外提�
 
 你通过 `globalThis.x = ...` 或直接赋值 `x = ...` 在多次调用之间保留变量。REPL 将上一次表达式的结果存入 `$_`。你通过全局 `mcp` 对象调用外部 MCP 服务（参见 [在 js_eval 中调用上游 MCP](/zh/docs/upstream-mcp)）。
 
+你在 `js_eval` 内调用 `emitImage(input, mimeType?)` 将图片直接附带到本次 `js_eval` 返回值中。`emitImage` 接受文件路径、`Buffer` 或 `Uint8Array`，或上游 MCP 返回的图片对象（`res.images[0]`）。
+
 ### `js_reset`
 
 `js_reset` 清空并重建指定的 JS REPL 会话。你传入 `session_id: "*"` 来清空全部 JS 会话。

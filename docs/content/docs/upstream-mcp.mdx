@@ -72,6 +72,15 @@ const raw = await mcp.call(
 
 Each call unwraps JSON payloads into JavaScript objects and attaches the raw MCP response to `result.$raw`. Each call throws an error when the upstream tool returns `isError: true`.
 
+### Handle Upstream Images
+
+When an upstream MCP tool returns image blocks, Host REPL Bridge saves each image to `~/.local/share/host-repl-mcp/tmp/images/` and returns `res.images: [{ path, mimeType, bytes }]`. You call `emitImage(res.images[0])` in the same `js_eval` call when your assistant needs to view the image:
+
+```js
+const r = await mcp.cua.js({ code: "await cua.getState()" });
+if (r.images?.length) emitImage(r.images[0]);
+```
+
 ### Authenticate OAuth Servers
 
 You run `await mcp.auth(server)` for servers with `"auth": "oauth"`:

@@ -48,6 +48,8 @@ Host REPL Bridge exposes 8 core MCP tools. Hub mode adds a 9th tool named `list_
 
 You store variables across calls with `globalThis.x = ...` or bare assignment `x = ...`. The REPL stores the previous expression result in `$_`. You access external MCP servers through the global `mcp` object (see [Upstream MCP in js_eval](/en/docs/upstream-mcp)).
 
+You call `emitImage(input, mimeType?)` inside `js_eval` to attach an image directly to the `js_eval` response. `emitImage` accepts a file path, a `Buffer` or `Uint8Array`, or an image metadata object from an upstream MCP call (`res.images[0]`).
+
 ### `js_reset`
 
 `js_reset` clears and recreates a JS REPL session. You pass `session_id: "*"` to clear all JS sessions.

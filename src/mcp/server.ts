@@ -110,10 +110,24 @@ export function createLocalToolExecutor(
           break;
         }
         case "js_eval": {
-          const res = await jsRepl.eval(args as unknown as Parameters<JsReplRuntime["eval"]>[0]);
-          payload = res;
-          isError = !res.ok;
-          break;
+          const { images, ...res } = await jsRepl.eval(
+            args as unknown as Parameters<JsReplRuntime["eval"]>[0],
+          );
+          auditLogger?.write({
+            tool: toolName,
+            args: summarizeForAudit(toolName, args),
+            ok: res.ok,
+            duration_ms: Date.now() - callStarted,
+          });
+          const content: CallToolResult["content"] = [
+            { type: "text", text: JSON.stringify(res, null, 2) },
+            ...(images ?? []).map((img) => ({
+              type: "image" as const,
+              data: img.data,
+              mimeType: img.mimeType,
+            })),
+          ];
+          return { isError: !res.ok, content };
         }
         case "js_reset": {
           payload = jsRepl.reset(args as unknown as Parameters<JsReplRuntime["reset"]>[0]);
@@ -417,6 +431,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
         "(2) Call: `await mcp.<server>.<tool>(args, opts?)` (hyphens/dots sanitized to `_`) or `await mcp.call(server, rawTool, args, opts?)`; auto-unwraps `structuredContent` or JSON text (raw MCP result on `.$raw`; pass `{ raw: true, throwOnError: false }` to override; throws on `isError: true` by default). " +
         "(3) Manage/OAuth: `await mcp.auth(server)` (starts OAuth 2.1 browser flow & returns `{ authorized, authorization_url, browser_opened }`), `await mcp.connect(server)`, `await mcp.disconnect(server)`, `await mcp.reload()`. " +
         "Config file: `~/.local/share/host-repl-mcp/mcp-servers.json` (`{ mcpServers: { name: { command, args, env?, idleTimeoutMs? } | { url, headers?, auth?: 'oauth', idleTimeoutMs? } } }`), call `await mcp.reload()` after edits. " +
+        "Images: upstream MCP image blocks are auto-saved to disk and returned as `res.images: [{ path, mimeType, bytes }]`; call `emitImage(path | Buffer | res.images[0], mimeType?)` inside js_eval to attach native MCP image blocks to this tool response. " +
         "Prefer js_eval over shell_exec for JSON/multi-file edits; `cwd` sets process.cwd(), __dirname, and relative require(); persist values via globalThis.x or bare x = ...; last result is in `$_`.",
       annotations: {
         readOnlyHint: false,

@@ -1,3 +1,6 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -84,7 +87,35 @@ function attachRawMetadata(value: unknown, raw: CallToolResult): unknown {
   return value;
 }
 
-export function unwrapToolResult(result: CallToolResult, options: CallToolOptions = {}): unknown {
+export interface SavedUpstreamImage {
+  path: string;
+  mimeType: string;
+  bytes: number;
+}
+
+function extensionForMimeType(mimeType: string): string {
+  switch (mimeType.toLowerCase().split(";")[0]?.trim()) {
+    case "image/jpeg":
+    case "image/jpg":
+      return ".jpg";
+    case "image/webp":
+      return ".webp";
+    case "image/gif":
+      return ".gif";
+    case "image/bmp":
+      return ".bmp";
+    case "image/svg+xml":
+      return ".svg";
+    default:
+      return ".png";
+  }
+}
+
+export function unwrapToolResult(
+  result: CallToolResult,
+  options: CallToolOptions = {},
+  imageDir?: string,
+): unknown {
   const { throwOnError = true, raw = false } = options;
 
   if (result.isError && throwOnError) {
@@ -121,6 +152,39 @@ export function unwrapToolResult(result: CallToolResult, options: CallToolOption
   const joinedText = extractTextBlocks(content);
   if (!hasNonText) {
     return joinedText;
+  }
+
+  const savedImages: SavedUpstreamImage[] = [];
+  const sanitizedContent = content.map((block) => {
+    if (
+      block.type === "image" &&
+      "data" in block &&
+      typeof block.data === "string" &&
+      "mimeType" in block &&
+      typeof block.mimeType === "string" &&
+      imageDir
+    ) {
+      fs.mkdirSync(imageDir, { recursive: true });
+      const buf = Buffer.from(block.data, "base64");
+      const filename = `${Date.now()}-${crypto.randomBytes(6).toString("hex")}${extensionForMimeType(block.mimeType)}`;
+      const filePath = path.join(imageDir, filename);
+      fs.writeFileSync(filePath, buf);
+      const saved: SavedUpstreamImage = {
+        path: filePath,
+        mimeType: block.mimeType,
+        bytes: buf.length,
+      };
+      savedImages.push(saved);
+      return { type: "image", ...saved };
+    }
+    return block;
+  });
+
+  if (savedImages.length > 0) {
+    return attachRawMetadata(
+      { text: joinedText, images: savedImages, content: sanitizedContent },
+      result,
+    );
   }
 
   return attachRawMetadata({ text: joinedText, content }, result);
@@ -412,14 +476,14 @@ export class UpstreamMcpManager {
 
     try {
       const result = await invoke();
-      return unwrapToolResult(result, options);
+      return unwrapToolResult(result, options, path.join(this.stateDir, "tmp", "images"));
     } catch (err) {
       if (!isReconnectableError(err)) {
         throw err;
       }
       await this.disconnect(resolvedServer);
       const retryResult = await invoke();
-      return unwrapToolResult(retryResult, options);
+      return unwrapToolResult(retryResult, options, path.join(this.stateDir, "tmp", "images"));
     }
   }
 
