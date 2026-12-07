@@ -1,0 +1,93 @@
+---
+title: Upstream MCP in js_eval
+description: Discover, authenticate, and compose any stdio or HTTP MCP server inside JavaScript without bloating your client's tool list.
+---
+
+Instead of registering dozens of external MCP tools directly in your assistant's context window, Host REPL Bridge exposes a single global `mcp` namespace inside `js_eval`.
+
+- **Zero extra top-level tools**: Your assistant keeps a small, fast tool list.
+- **Lazy connections & idle disconnect**: Upstream servers connect only when called and automatically close after `idleTimeoutMs`.
+- **Disk-cached tool catalog**: Tool schemas are cached in `~/.local/share/host-repl-mcp/cache/tools.json`.
+- **Automatic unwrapping**: `structuredContent` and JSON text payloads are returned directly as JS objects (raw MCP response is available on `result.$raw`), and `isError: true` throws by default.
+- **Native OAuth 2.1 client**: Supports remote OAuth MCP servers with automatic browser login and token persistence.
+
+## Configuration
+
+Create `~/.local/share/host-repl-mcp/mcp-servers.json` (or set `HOST_REPL_MCP_CONFIG`):
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
+      },
+      "idleTimeoutMs": 300000
+    },
+    "linear": {
+      "url": "https://mcp.linear.app/mcp",
+      "auth": "oauth",
+      "idleTimeoutMs": 300000
+    },
+    "custom-http": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${MY_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+Environment variable placeholders like `${GITHUB_TOKEN}` are expanded from the daemon's inherited shell environment. After editing the file, call `await mcp.reload()` inside `js_eval` — no restart needed.
+
+## JavaScript API Inside `js_eval`
+
+### 1. Discover Servers and Tools
+
+```js
+// Configured servers, connection state, and OAuth status
+mcp.status();
+
+// Search cached/discovered tools across all servers
+await mcp.search("issue");
+
+// Compact TypeScript signatures for a server or a specific tool
+await mcp.describe("github");
+await mcp.describe("github", "create_issue");
+```
+
+### 2. Call Upstream Tools
+
+Hyphens and dots in server/tool names are sanitized to `_`:
+
+```js
+const issues = await mcp.github.list_issues({
+  owner: "SlopCommunistCooperative",
+  repo: "gemini-app-host-repl-bridge",
+});
+
+// Or call by raw tool name with custom options
+const raw = await mcp.call("github", "list-issues", { owner: "org", repo: "repo" }, {
+  raw: true,
+  throwOnError: false,
+});
+```
+
+### 3. OAuth 2.1 Login and Connection Management
+
+For servers with `"auth": "oauth"`:
+
+```js
+await mcp.auth("linear");
+// Returns { authorized, authorization_url, browser_opened }
+// Complete login in the browser (callback: http://127.0.0.1:18766/oauth/callback)
+```
+
+Other lifecycle helpers:
+
+- `await mcp.connect(server)` — eagerly connect and refresh tool cache.
+- `await mcp.disconnect(server)` — close an active upstream connection.
+- `await mcp.reload()` — reload `mcp-servers.json` from disk.

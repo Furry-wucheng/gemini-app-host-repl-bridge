@@ -7,3 +7,6 @@ token
 android/magisk-module/bin/host-repl-agent
 .wrangler/
 .dev.vars
+docs/.next/
+docs/out/
+docs/.source/

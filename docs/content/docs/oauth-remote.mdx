@@ -1,0 +1,48 @@
+---
+title: Remote Access & OAuth 2.1
+description: Expose Host REPL Bridge securely over HTTPS with built-in OAuth 2.1 (RFC 9728 / 8414 / 7591 / PKCE S256).
+---
+
+When connecting from a remote or cloud MCP client (such as Gemini Custom Connectors), enable the built-in inbound OAuth 2.1 server and expose the daemon behind HTTPS (for example via Cloudflare Tunnel, Tailscale Funnel, or Caddy/Nginx).
+
+## Quick Start
+
+```bash
+HOST_REPL_HOST=0.0.0.0 \
+HOST_REPL_OAUTH_ENABLED=1 \
+HOST_REPL_OAUTH_PASSWORD="your-strong-password" \
+HOST_REPL_PUBLIC_URL="https://mcp.example.com" \
+node dist/cli/server.js
+```
+
+> **Security Warning**: Never expose this server without HTTPS and a strong `HOST_REPL_OAUTH_PASSWORD`. Approving an OAuth client grants unsandboxed host shell and Node.js REPL access.
+
+## Supported OAuth 2.1 Endpoints
+
+| Endpoint | Standard | Purpose |
+| --- | --- | --- |
+| `GET /.well-known/oauth-protected-resource` | RFC 9728 | Protected resource metadata (also at `/mcp` suffix) |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 | Authorization server metadata |
+| `POST /oauth/register` | RFC 7591 | Dynamic Client Registration (DCR) |
+| `GET / POST /oauth/authorize` | OAuth 2.1 | Password-protected consent screen with PKCE `S256` |
+| `POST /oauth/token` | OAuth 2.1 | `authorization_code` and `refresh_token` (with rotation) |
+| `POST /oauth/revoke` | RFC 7009 | Token revocation |
+
+## Static Client Registration (Optional)
+
+If your client does not use Dynamic Client Registration, pre-register a static client via environment variables:
+
+```bash
+HOST_REPL_OAUTH_CLIENT_ID="my-client"
+HOST_REPL_OAUTH_CLIENT_SECRET="my-secret"
+HOST_REPL_OAUTH_REDIRECT_URIS="https://client.example.com/callback"
+HOST_REPL_OAUTH_CLIENT_NAME="My MCP Client"
+```
+
+Wildcard redirect URIs (e.g. `https://*.example.com/callback`) and dynamic Google / `googleusercontent.com` callback subdomains are supported automatically.
+
+## Static Bearer Token Coexistence
+
+Even when OAuth 2.1 is enabled, the local static Bearer token in `~/.local/share/host-repl-mcp/token` remains valid for local scripts and loopback bridges. Unauthenticated requests to `/mcp` return `401` with a `WWW-Authenticate: Bearer resource_metadata=...` header so compliant MCP clients auto-discover the OAuth flow.
+
+OAuth state (registered clients and active tokens) is persisted in `~/.local/share/host-repl-mcp/oauth-state.json`.

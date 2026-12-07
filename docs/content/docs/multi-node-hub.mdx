@@ -1,0 +1,87 @@
+---
+title: Multi-Node Hub & Fleet UI
+description: Orchestrate macOS, Windows, Linux, SSH-only servers, and Android devices behind one MCP endpoint.
+---
+
+Multi-Node Hub mode turns a single Host REPL Bridge instance into a central control plane for your entire fleet. Your AI assistant connects to **one** MCP endpoint, inspects machines with `list_nodes`, and targets any machine by passing `node: "<id>"` on any tool call.
+
+## 1. Create `nodes.json`
+
+Start from `nodes.example.json` in the repository root:
+
+```json
+{
+  "default_node": "hk",
+  "local_node": {
+    "id": "hk",
+    "description": "HK Hub server",
+    "tags": ["hub", "linux"]
+  },
+  "nodes": [
+    {
+      "id": "mac",
+      "type": "agent",
+      "token": "replace-with-random-token-for-mac",
+      "description": "MacBook laptop (reverse-tunnel agent)",
+      "tags": ["macos", "laptop"]
+    },
+    {
+      "id": "lan-http",
+      "type": "http",
+      "url": "http://127.0.0.1:18766/mcp",
+      "token": "replace-with-upstream-bearer-token",
+      "description": "Direct Streamable HTTP host-repl upstream",
+      "tags": ["http"]
+    },
+    {
+      "id": "orc",
+      "type": "ssh",
+      "target": "ubuntu@example.com",
+      "port": 22,
+      "identity_file": "/home/user/.ssh/id_ed25519",
+      "strict_host_key_checking": false,
+      "description": "Remote Linux server (SSH-only, no Node required)",
+      "tags": ["linux", "ssh"]
+    }
+  ]
+}
+```
+
+### Supported Node Types
+
+- **`local`**: The Hub host itself (supports all 8 tools). Set `"local_node": false` to disable.
+- **`agent`**: Reverse-tunnel agent connecting outbound to the Hub — works behind NAT and firewalls without opening inbound ports.
+- **`http`**: Direct upstream Streamable HTTP Host REPL Bridge server connected via the MCP SDK client.
+- **`ssh`**: Agentless SSH-only Linux/macOS server (supports `shell_exec`, `shell_session_reset`, and `host_status`, with login profile sourcing and `~/.local/bin` PATH support).
+
+## 2. Start the Hub
+
+```bash
+HOST_REPL_NODES_CONFIG=/path/to/nodes.json \
+HOST_REPL_OAUTH_ENABLED=1 \
+HOST_REPL_OAUTH_PASSWORD="your-strong-password" \
+HOST_REPL_PUBLIC_URL="https://hub.example.com" \
+node dist/cli/server.js
+```
+
+- **Zero-downtime hot reload**: Send `kill -HUP <pid>` after editing `nodes.json` to add/remove nodes without disconnecting unaffected agents.
+- **Health probes**: `ssh` nodes are probed via TCP SSH banner and `http` nodes via `GET /health` every 30s (configure with `HOST_REPL_PROBE_INTERVAL_MS`, set `0` to disable).
+
+## 3. Connect Reverse-Tunnel Agents
+
+On each remote macOS, Windows, or Linux machine:
+
+```bash
+HOST_REPL_NODE_ID=mac \
+HOST_REPL_NODE_TOKEN="replace-with-random-token-for-mac" \
+node dist/cli/agent.js --connect https://hub.example.com
+```
+
+The agent defaults to `--transport auto`: it tries WebSocket (`/agent/ws`, ideal for Cloudflare Worker Hubs) and automatically falls back to SSE (`/agent/stream`, used by Node.js Hubs). You can force a transport with `--transport ws` or `--transport sse`.
+
+## Fleet Dashboard UI
+
+When OAuth 2.1 is enabled, open `https://hub.example.com/` in your browser and sign in with `HOST_REPL_OAUTH_PASSWORD` to view the **Fleet Dashboard**:
+
+- Live node inventory, online/offline status, platform metadata, latency, and capabilities.
+- Recent audit log stream and quick status overview via `/api/fleet`.

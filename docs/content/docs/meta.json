@@ -1,0 +1,17 @@
+{
+  "title": "Documentation",
+  "pages": [
+    "index",
+    "getting-started",
+    "---Core Features---",
+    "tools",
+    "upstream-mcp",
+    "---Remote & Fleet---",
+    "oauth-remote",
+    "multi-node-hub",
+    "cloudflare-worker",
+    "android-agent",
+    "---Reference---",
+    "configuration"
+  ]
+}
