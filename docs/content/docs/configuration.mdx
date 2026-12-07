@@ -52,6 +52,22 @@ description: Reference for environment variables and state directory files.
 | `HOST_REPL_NODE_ID` | — | `dist/cli/agent.js` sends this explicit node ID header. |
 | `HOST_REPL_AGENT_TRANSPORT` | `auto` | `dist/cli/agent.js` uses `auto`, `ws`, or `sse` transport. |
 
+## External IdP (SSO) Variables
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `HOST_REPL_IDP_PROVIDER` | `oidc` | Provider preset: `oidc`, `github`, or `google`. |
+| `HOST_REPL_IDP_NAME` | *(derived)* | Display name shown on the SSO sign-in button. |
+| `HOST_REPL_IDP_ISSUER` | — | OIDC issuer base URL for `/.well-known/openid-configuration` discovery. |
+| `HOST_REPL_IDP_AUTH_URL` | — | Explicit OAuth 2.0 authorization endpoint (overrides discovery/preset). |
+| `HOST_REPL_IDP_TOKEN_URL` | — | Explicit OAuth 2.0 token endpoint (overrides discovery/preset). |
+| `HOST_REPL_IDP_USERINFO_URL` | — | Explicit userinfo endpoint (overrides discovery/preset). |
+| `HOST_REPL_IDP_CLIENT_ID` | — | OAuth client ID (enables external IdP sign-in). |
+| `HOST_REPL_IDP_CLIENT_SECRET` | — | Optional OAuth client secret for confidential clients. |
+| `HOST_REPL_IDP_SCOPES` | `openid email profile` | Space-separated OAuth scopes (defaults to `read:user user:email` for GitHub). |
+| `HOST_REPL_IDP_ALLOWED_EMAILS` | — | Comma-separated allowlist of authorized user emails. |
+| `HOST_REPL_IDP_ALLOWED_USERS` | — | Comma-separated allowlist of authorized `sub` or username values. |
+
 ## State Directory Layout
 
 ```text

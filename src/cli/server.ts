@@ -7,6 +7,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { ExternalIdpAuth } from "../auth/external-idp.js";
 import { InboundOAuthServer } from "../auth/oauth-server.js";
 import { NodeRegistry } from "../hub/registry.js";
 import { AuditLogger } from "../infra/audit.js";
@@ -105,11 +106,21 @@ if (stdioMode) {
   }
 
   const verifyStaticBearer = createBearerVerifier(token);
+  const externalIdp = new ExternalIdpAuth({
+    ...config.idp,
+    publicUrl: config.publicUrl,
+  });
+  const allowPasswordLogin = Boolean(config.oauthServer.password || !externalIdp.enabled);
+
+  let fleetUiRef: FleetDashboardUI | null = null;
   const inboundOAuth = new InboundOAuthServer({
     enabled: config.oauthServer.enabled,
     stateDir: config.stateDir,
     publicUrl: config.publicUrl,
     password: config.oauthServer.password,
+    allowPassword: allowPasswordLogin,
+    externalIdp: externalIdp.enabled ? externalIdp : null,
+    getBrowserSession: (c) => fleetUiRef?.getSession(c) ?? { authenticated: false },
     accessTokenTtlSec: config.oauthServer.accessTokenTtlSec,
     refreshTokenTtlSec: config.oauthServer.refreshTokenTtlSec,
     staticClient: config.oauthServer.staticClient,
@@ -120,6 +131,8 @@ if (stdioMode) {
     oauthProvider: inboundOAuth,
     nodeRegistry,
     auditLogger,
+    externalIdp: externalIdp.enabled ? externalIdp : null,
+    allowPassword: allowPasswordLogin,
     staticToken: token,
     startedAt,
     isAuthorized,
@@ -129,6 +142,7 @@ if (stdioMode) {
       jsRepl: jsRepl.getStats(),
     }),
   });
+  fleetUiRef = fleetUi;
   const sessions = new Map<
     string,
     { transport: WebStandardStreamableHTTPServerTransport; server: McpServer }
@@ -160,6 +174,19 @@ if (stdioMode) {
   if (nodeRegistry.enabled) {
     app.route("/", nodeRegistry.createRoutes());
     nodeRegistry.startHealthProbes();
+  }
+
+  if (externalIdp.enabled) {
+    app.route(
+      "/",
+      externalIdp.createRoutes({
+        onAuthenticated: (c, user) => {
+          fleetUi.issueSession(c, user);
+        },
+        onError: (c, msg, status) =>
+          fleetUi.renderLoginError(c, msg, (status as 400 | 401 | 403 | 502) || 403),
+      }),
+    );
   }
 
   if (fleetUi.enabled) {

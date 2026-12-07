@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import os from "node:os";
 import { type Context, Hono } from "hono";
+import type { ExternalIdpUser } from "../auth/external-idp.js";
 import type { InboundOAuthServer } from "../auth/oauth-server.js";
 import type { NodeRegistry } from "../hub/registry.js";
 import type { AuditLogger } from "../infra/audit.js";
@@ -113,6 +114,8 @@ export interface FleetDashboardUIOptions {
   oauthProvider?: InboundOAuthServer | null;
   nodeRegistry?: NodeRegistry | null;
   auditLogger?: AuditLogger | null;
+  externalIdp?: { enabled: boolean; displayName: string } | null;
+  allowPassword?: boolean;
   staticToken?: string | null;
   startedAt?: number;
   getStats?: () => FleetDashboardStats;
@@ -122,6 +125,7 @@ export interface FleetDashboardUIOptions {
 interface UiSession {
   createdAt: number;
   expiresAt: number;
+  user?: ExternalIdpUser;
 }
 
 export class FleetDashboardUI {
@@ -130,6 +134,8 @@ export class FleetDashboardUI {
   private readonly nodeRegistry: NodeRegistry | null;
   private readonly auditLogger: AuditLogger | null;
   private readonly auditFeed: AuditFeed;
+  private readonly externalIdp: { enabled: boolean; displayName: string } | null;
+  private readonly allowPassword: boolean;
   private readonly staticToken: string | null;
   private readonly startedAt: number;
   private readonly getStats?: () => FleetDashboardStats;
@@ -145,11 +151,15 @@ export class FleetDashboardUI {
       sanitizeValue,
       AUDIT_MAX_ENTRIES,
     );
+    this.externalIdp = opts.externalIdp ?? null;
+    this.allowPassword = opts.allowPassword ?? true;
     this.staticToken = opts.staticToken ? String(opts.staticToken).trim() : null;
     this.startedAt = opts.startedAt ?? Date.now();
     this.getStats = opts.getStats;
     this.isAuthorized = opts.isAuthorized;
-    this.enabled = Boolean(this.oauthProvider?.enabled || this.nodeRegistry?.enabled);
+    this.enabled = Boolean(
+      this.oauthProvider?.enabled || this.nodeRegistry?.enabled || this.externalIdp?.enabled,
+    );
   }
 
   private getExpectedPassword(): string | null {
@@ -167,17 +177,59 @@ export class FleetDashboardUI {
     }
   }
 
-  private isCookieAuthenticated(c: Context): boolean {
+  getSession(c: Context): { authenticated: boolean; user?: ExternalIdpUser } {
     this.pruneSessions();
     const cookies = parseCookies(c.req.header("cookie"));
     const sid = cookies[SESSION_COOKIE];
-    if (!sid) return false;
+    if (!sid) return { authenticated: false };
     const sess = this.sessions.get(sid);
     if (!sess || sess.expiresAt <= Date.now()) {
       this.sessions.delete(sid);
-      return false;
+      return { authenticated: false };
     }
-    return true;
+    return { authenticated: true, user: sess.user };
+  }
+
+  private isCookieAuthenticated(c: Context): boolean {
+    return this.getSession(c).authenticated;
+  }
+
+  issueSession(c: Context, user?: ExternalIdpUser): string {
+    const token = crypto.randomBytes(32).toString("base64url");
+    this.sessions.set(token, {
+      createdAt: Date.now(),
+      expiresAt: Date.now() + SESSION_TTL_MS,
+      user,
+    });
+    const cookie = this.buildSessionCookie(c, token, Math.floor(SESSION_TTL_MS / 1000));
+    c.header("Set-Cookie", cookie);
+    this.auditLogger?.write({
+      event: user ? "ui_idp_login_succeeded" : "ui_login_succeeded",
+      provider: user?.provider,
+      user: user?.email || user?.username || user?.sub,
+    });
+    return cookie;
+  }
+
+  renderLoginError(
+    c: Context,
+    errorMessage: string,
+    status: 400 | 401 | 403 | 502 | 503 = 403,
+  ): Response {
+    return c.html(
+      renderLoginPage({
+        lang: langOf(c),
+        errorMessage,
+        oauthEnabled: Boolean(this.oauthProvider?.enabled),
+        idpName: this.externalIdp?.enabled ? this.externalIdp.displayName : undefined,
+        allowPassword: this.allowPassword,
+      }),
+      status,
+      {
+        "Cache-Control": "no-store",
+        "X-Frame-Options": "DENY",
+      },
+    );
   }
 
   private buildSessionCookie(c: Context, token: string, maxAgeSec: number): string {
@@ -267,11 +319,13 @@ export class FleetDashboardUI {
       "Cache-Control": "no-store",
       "X-Frame-Options": "DENY",
     };
-    const loginPage = (c: Context, error?: "wrong" | "not_configured") =>
+    const loginPage = (c: Context, error?: "wrong" | "not_configured" | "password_disabled") =>
       renderLoginPage({
         lang: langOf(c),
         error,
         oauthEnabled: Boolean(this.oauthProvider?.enabled),
+        idpName: this.externalIdp?.enabled ? this.externalIdp.displayName : undefined,
+        allowPassword: this.allowPassword,
       });
 
     app.get("/login", (c) => {
@@ -282,6 +336,9 @@ export class FleetDashboardUI {
     });
 
     app.post("/login", async (c) => {
+      if (!this.allowPassword) {
+        return c.html(loginPage(c, "password_disabled"), 403, htmlHeaders);
+      }
       const expected = this.getExpectedPassword();
       if (!expected) {
         return c.html(loginPage(c, "not_configured"), 503, htmlHeaders);
@@ -310,14 +367,7 @@ export class FleetDashboardUI {
         return c.html(loginPage(c, "wrong"), 403, htmlHeaders);
       }
 
-      const token = crypto.randomBytes(32).toString("base64url");
-      this.sessions.set(token, {
-        createdAt: Date.now(),
-        expiresAt: Date.now() + SESSION_TTL_MS,
-      });
-      this.auditLogger?.write({ event: "ui_login_succeeded" });
-
-      c.header("Set-Cookie", this.buildSessionCookie(c, token, Math.floor(SESSION_TTL_MS / 1000)));
+      this.issueSession(c);
       return c.redirect("/", 302);
     });
 

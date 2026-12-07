@@ -5,6 +5,7 @@ import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { langOf } from "../ui/request-lang.js";
 import { renderConsentPage, renderMessagePage } from "../ui/templates.js";
+import type { ExternalIdpUser } from "./external-idp.js";
 
 const DEFAULT_ACCESS_TTL_SEC = 3600;
 const DEFAULT_REFRESH_TTL_SEC = 30 * 24 * 3600;
@@ -67,6 +68,9 @@ export interface InboundOAuthServerOptions {
   stateDir: string;
   publicUrl?: string;
   password?: string;
+  allowPassword?: boolean;
+  externalIdp?: { enabled: boolean; displayName: string } | null;
+  getBrowserSession?: (c: Context) => { authenticated: boolean; user?: ExternalIdpUser };
   accessTokenTtlSec?: number;
   refreshTokenTtlSec?: number;
   staticClient?: {
@@ -159,6 +163,12 @@ export class InboundOAuthServer {
   private readonly accessTokenTtlSec: number;
   private readonly refreshTokenTtlSec: number;
   private readonly password: string;
+  private readonly allowPassword: boolean;
+  private readonly externalIdp: { enabled: boolean; displayName: string } | null;
+  private readonly getBrowserSession?: (c: Context) => {
+    authenticated: boolean;
+    user?: ExternalIdpUser;
+  };
 
   private clients = new Map<string, RegisteredClient>();
   private accessTokens = new Map<string, StoredAccessToken>();
@@ -174,6 +184,10 @@ export class InboundOAuthServer {
     this.publicUrl = options.publicUrl?.replace(/\/+$/, "");
     this.accessTokenTtlSec = options.accessTokenTtlSec ?? DEFAULT_ACCESS_TTL_SEC;
     this.refreshTokenTtlSec = options.refreshTokenTtlSec ?? DEFAULT_REFRESH_TTL_SEC;
+    this.externalIdp = options.externalIdp ?? null;
+    this.getBrowserSession = options.getBrowserSession;
+    this.allowPassword =
+      options.allowPassword ?? Boolean(options.password?.trim() || !this.externalIdp?.enabled);
 
     if (!this.enabled) {
       this.password = "";
@@ -181,7 +195,7 @@ export class InboundOAuthServer {
     }
 
     fs.mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
-    this.password = this.loadOrGeneratePassword(options.password);
+    this.password = this.allowPassword ? this.loadOrGeneratePassword(options.password) : "";
     this.loadState();
 
     if (options.staticClient) {
@@ -301,13 +315,22 @@ export class InboundOAuthServer {
     return true;
   }
 
-  private consentPage(c: Context, csrf: string, consent: PendingConsent, error?: "wrong"): string {
+  private consentPage(
+    c: Context,
+    csrf: string,
+    consent: PendingConsent,
+    opts: { error?: "wrong" | "sso_required"; authenticatedUser?: string; returnTo?: string } = {},
+  ): string {
     return renderConsentPage({
       lang: langOf(c),
       clientName: consent.client_name,
       redirectUri: consent.redirect_uri,
       fields: { csrf },
-      error,
+      error: opts.error,
+      idpName: this.externalIdp?.enabled ? this.externalIdp.displayName : undefined,
+      allowPassword: this.allowPassword,
+      authenticatedUser: opts.authenticatedUser,
+      returnTo: opts.returnTo,
     });
   }
 
@@ -455,6 +478,14 @@ export class InboundOAuthServer {
         return this.authErrorPage(c, "PKCE with S256 code_challenge is required");
       }
 
+      const parsedReqUrl = new URL(c.req.url);
+      const returnTo = `${parsedReqUrl.pathname}${parsedReqUrl.search}`;
+      const browserSession = this.getBrowserSession?.(c) ?? { authenticated: false };
+
+      if (!browserSession.authenticated && !this.allowPassword && this.externalIdp?.enabled) {
+        return c.redirect(`/auth/idp/login?return_to=${encodeURIComponent(returnTo)}`, 302);
+      }
+
       const csrf = randomToken(16);
       const consent: PendingConsent = {
         client_id: clientId,
@@ -468,13 +499,21 @@ export class InboundOAuthServer {
       };
       this.pendingConsents.set(csrf, consent);
 
+      const userLabel = browserSession.authenticated
+        ? browserSession.user?.email ||
+          browserSession.user?.name ||
+          browserSession.user?.username ||
+          browserSession.user?.sub ||
+          "SSO"
+        : undefined;
+
       // No form-action 'self' so browser allows 302 callback redirect to client redirect_uri
       c.header(
         "Content-Security-Policy",
         "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
       );
       c.header("Cache-Control", "no-store");
-      return c.html(this.consentPage(c, csrf, consent));
+      return c.html(this.consentPage(c, csrf, consent, { authenticatedUser: userLabel, returnTo }));
     });
 
     // POST /oauth/authorize — process consent decision
@@ -498,12 +537,20 @@ export class InboundOAuthServer {
         return c.redirect(redirectTarget.toString(), 302);
       }
 
-      if (!timingSafeEqualStr(submittedPassword, this.password)) {
-        c.header(
-          "Content-Security-Policy",
-          "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-        );
-        return c.html(this.consentPage(c, csrf, consent, "wrong"), 401);
+      const browserSession = this.getBrowserSession?.(c) ?? { authenticated: false };
+      if (!browserSession.authenticated) {
+        if (!this.allowPassword || !timingSafeEqualStr(submittedPassword, this.password)) {
+          c.header(
+            "Content-Security-Policy",
+            "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+          );
+          return c.html(
+            this.consentPage(c, csrf, consent, {
+              error: this.allowPassword ? "wrong" : "sso_required",
+            }),
+            401,
+          );
+        }
       }
 
       this.pendingConsents.delete(csrf);

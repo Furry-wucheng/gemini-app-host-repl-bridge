@@ -437,7 +437,9 @@ body {
 .pw .input { padding-inline-end: 5.5rem; }
 .pw .btn { position: absolute; inset-block: .25rem; inset-inline-end: .25rem; min-height: 0; border-radius: .5rem; font-size: var(--t-sm); }
 .acts { display: flex; flex-wrap: wrap; gap: .625rem; }
-.acts .btn { flex: 1 1 8rem; min-height: 2.75rem; }
+.acts .btn { flex: 1 1 8rem; min-height: 2.75rem; text-decoration: none; }
+.sep { display: flex; align-items: center; gap: .75rem; color: var(--ink-2); font-size: var(--t-sm); }
+.sep::before, .sep::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .sheet .facts { gap: .75rem; }
 .sheet .facts .note { margin-top: .125rem; }
 .sheet .reason { overflow-wrap: anywhere; }

@@ -1,4 +1,11 @@
 export {
+  ExternalIdpAuth,
+  type ExternalIdpConfig,
+  type ExternalIdpProviderKind,
+  type ExternalIdpUser,
+  sanitizeReturnTo,
+} from "./auth/external-idp.js";
+export {
   InboundOAuthServer,
   isValidRedirectUri,
   matchRedirectUri,
