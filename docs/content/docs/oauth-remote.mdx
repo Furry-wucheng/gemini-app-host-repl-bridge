@@ -37,3 +37,19 @@ HOST_REPL_OAUTH_CLIENT_NAME="My MCP Client"
 ## Local Token Coexistence
 
 The server continues to accept the static Bearer token in `~/.local/share/host-repl-mcp/token` while OAuth 2.1 is enabled. The server stores registered clients and tokens in `~/.local/share/host-repl-mcp/oauth-state.json`.
+
+## Passwordless Sign-In with an External IdP (Optional)
+
+You can delegate browser sign-in and OAuth consent approval to any OAuth 2.0 or OIDC identity provider (such as GitHub, Google, Authentik, Pocket ID, or a self-hosted OIDC provider) instead of typing a password:
+
+```bash
+HOST_REPL_OAUTH_ENABLED=1 \
+HOST_REPL_PUBLIC_URL="https://mcp.example.com" \
+HOST_REPL_IDP_ISSUER="https://auth.example.com" \
+HOST_REPL_IDP_CLIENT_ID="host-repl" \
+HOST_REPL_IDP_CLIENT_SECRET="your-client-secret" \
+HOST_REPL_IDP_ALLOWED_EMAILS="you@example.com" \
+node dist/cli/server.js
+```
+
+Register `https://mcp.example.com/auth/idp/callback` as the redirect URI on your identity provider. When you omit `HOST_REPL_OAUTH_PASSWORD`, password login is hidden and unauthenticated `/oauth/authorize` requests redirect to your IdP automatically. On the Cloudflare Worker Hub, configure the same variables without the `HOST_REPL_` prefix (`IDP_ISSUER`, `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET`, `IDP_ALLOWED_EMAILS`).

@@ -37,3 +37,19 @@ HOST_REPL_OAUTH_CLIENT_NAME="My MCP Client"
 ## 本地 Token 共存
 
 服务端在开启 OAuth 2.1 后依然接受 `~/.local/share/host-repl-mcp/token` 中的静态 Bearer Token。服务端将已注册客户端与令牌保存在 `~/.local/share/host-repl-mcp/oauth-state.json` 中。
+
+## 使用外部身份提供方免密登录（可选）
+
+你可以将管理页登录和 OAuth 授权确认委托给任意 OAuth 2.0 / OIDC 身份提供方（如 GitHub、Google、Authentik、Pocket ID 或自建 OIDC 认证站），从而免去每次输入密码：
+
+```bash
+HOST_REPL_OAUTH_ENABLED=1 \
+HOST_REPL_PUBLIC_URL="https://mcp.example.com" \
+HOST_REPL_IDP_ISSUER="https://auth.example.com" \
+HOST_REPL_IDP_CLIENT_ID="host-repl" \
+HOST_REPL_IDP_CLIENT_SECRET="your-client-secret" \
+HOST_REPL_IDP_ALLOWED_EMAILS="you@example.com" \
+node dist/cli/server.js
+```
+
+在你的身份提供方中将 `https://mcp.example.com/auth/idp/callback` 注册为回调地址。若不设置 `HOST_REPL_OAUTH_PASSWORD`，登录页会自动隐藏密码框，未登录访问 `/oauth/authorize` 时会自动跳转到外部 IdP 完成认证。Cloudflare Worker Hub 支持同名变量（去掉 `HOST_REPL_` 前缀，如 `IDP_ISSUER`、`IDP_CLIENT_ID`、`IDP_CLIENT_SECRET`、`IDP_ALLOWED_EMAILS`）。

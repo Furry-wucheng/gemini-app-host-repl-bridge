@@ -33,4 +33,12 @@
   // Single-node shortcut (alternative to NODES_CONFIG):
   //   NODE_ID           - e.g. "mac"
   //   NODE_TOKEN        - random secret token for that agent
+  //
+  // Optional external OAuth 2.0 / OIDC IdP (passwordless Dashboard & OAuth consent):
+  //   IDP_PROVIDER      - "oidc" (default), "github", or "google"
+  //   IDP_NAME          - Optional button label (defaults to preset or issuer hostname)
+  //   IDP_ISSUER        - OIDC issuer URL (e.g. "https://auth.example.com")
+  //   IDP_CLIENT_ID     - OAuth client ID (callback: https://<worker>/auth/idp/callback)
+  //   IDP_CLIENT_SECRET - Optional OAuth client secret
+  //   IDP_ALLOWED_EMAILS / IDP_ALLOWED_USERS - Comma-separated allowlists
 }

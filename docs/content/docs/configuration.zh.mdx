@@ -52,6 +52,22 @@ description: 环境变量与状态目录文件参考。
 | `HOST_REPL_NODE_ID` | — | `dist/cli/agent.js` 通过请求头发送该节点 ID。 |
 | `HOST_REPL_AGENT_TRANSPORT` | `auto` | `dist/cli/agent.js` 使用 `auto`、`ws` 或 `sse` 传输模式。 |
 
+## 外部身份提供方（SSO）环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `HOST_REPL_IDP_PROVIDER` | `oidc` | 提供方预设：`oidc`、`github` 或 `google`。 |
+| `HOST_REPL_IDP_NAME` | *(自动推断)* | 登录按钮上展示的提供方名称。 |
+| `HOST_REPL_IDP_ISSUER` | — | OIDC 发行方基础地址，用于拉取 `/.well-known/openid-configuration`。 |
+| `HOST_REPL_IDP_AUTH_URL` | — | 手动指定 OAuth 2.0 授权端点（覆盖自动发现或预设）。 |
+| `HOST_REPL_IDP_TOKEN_URL` | — | 手动指定 OAuth 2.0 令牌端点（覆盖自动发现或预设）。 |
+| `HOST_REPL_IDP_USERINFO_URL` | — | 手动指定用户信息端点（覆盖自动发现或预设）。 |
+| `HOST_REPL_IDP_CLIENT_ID` | — | OAuth 客户端 ID（配置后启用外部 IdP 登录）。 |
+| `HOST_REPL_IDP_CLIENT_SECRET` | — | 机密客户端对应的 OAuth 客户端密钥（可选）。 |
+| `HOST_REPL_IDP_SCOPES` | `openid email profile` | 空格分隔的权限范围（GitHub 预设默认为 `read:user user:email`）。 |
+| `HOST_REPL_IDP_ALLOWED_EMAILS` | — | 允许登录的邮箱白名单（逗号分隔）。 |
+| `HOST_REPL_IDP_ALLOWED_USERS` | — | 允许登录的 `sub` 或用户名白名单（逗号分隔）。 |
+
 ## 状态目录结构
 
 ```text
