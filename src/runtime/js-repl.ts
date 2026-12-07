@@ -9,6 +9,20 @@ const DEFAULT_CWD = process.env.HOST_REPL_DEFAULT_CWD || os.homedir();
 const DEFAULT_TIMEOUT_MS = Number(process.env.HOST_REPL_JS_TIMEOUT_MS || 30_000);
 const MAX_TIMEOUT_MS = Number(process.env.HOST_REPL_MAX_TIMEOUT_MS || 600_000);
 const DEFAULT_MAX_OUTPUT_BYTES = Number(process.env.HOST_REPL_MAX_OUTPUT_BYTES || 65_536);
+const MAX_EMITTED_IMAGES = 16;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+
+export interface EmittedImage {
+  data: string;
+  mimeType: string;
+}
+
+export type EmitImageInput =
+  | string
+  | Buffer
+  | Uint8Array
+  | { path: string; mimeType?: string }
+  | { data: string; mimeType: string };
 
 export interface JsReplSession {
   id: string;
@@ -17,6 +31,7 @@ export interface JsReplSession {
   updatedAt: number;
   evalCount: number;
   activeLogs: string[] | null;
+  activeImages: EmittedImage[] | null;
   context: vm.Context;
 }
 
@@ -40,6 +55,8 @@ export interface JsEvalResult {
   console: string;
   console_truncated: boolean;
   error: string | null;
+  emitted_images?: number;
+  images?: EmittedImage[];
 }
 
 function clamp(val: unknown, min: number, max: number, fallback: number): number {
@@ -67,6 +84,58 @@ function formatArgs(args: unknown[]): string {
     .join(" ");
 }
 
+function inferImageMimeType(filePath?: string, buf?: Buffer): string {
+  if (buf && buf.length >= 12) {
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+      return "image/png";
+    }
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+      return "image/jpeg";
+    }
+    if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) {
+      return "image/gif";
+    }
+    if (
+      buf[0] === 0x52 &&
+      buf[1] === 0x49 &&
+      buf[2] === 0x46 &&
+      buf[3] === 0x46 &&
+      buf[8] === 0x57 &&
+      buf[9] === 0x45 &&
+      buf[10] === 0x42 &&
+      buf[11] === 0x50
+    ) {
+      return "image/webp";
+    }
+  }
+  const ext = filePath ? path.extname(filePath).toLowerCase() : "";
+  switch (ext) {
+    case ".png":
+      return "image/png";
+    case ".jpg":
+    case ".jpeg":
+      return "image/jpeg";
+    case ".webp":
+      return "image/webp";
+    case ".gif":
+      return "image/gif";
+    case ".bmp":
+      return "image/bmp";
+    case ".svg":
+      return "image/svg+xml";
+    default:
+      return "image/png";
+  }
+}
+
+function expandHomePath(p: string): string {
+  if (p === "~") return os.homedir();
+  if (p.startsWith("~/") || p.startsWith("~\\")) {
+    return path.join(os.homedir(), p.slice(2));
+  }
+  return p;
+}
+
 function compileScript(
   code: string,
   filename: string,
@@ -83,7 +152,6 @@ function compileScript(
       throw err;
     }
 
-    // 1. Try single-expression async wrapper so `await fetch(...)` returns directly
     try {
       const exprScript = new vm.Script(`(async () => { return (\n${code}\n); })()`, opts);
       return { script: exprScript, wrappedAsync: true };
@@ -91,7 +159,6 @@ function compileScript(
       // continue to multi-statement handling
     }
 
-    // 2. Try returning the trailing expression of multi-statement async code
     const trimmed = code.trimEnd().replace(/;+\s*$/, "");
     const splitIdx = Math.max(trimmed.lastIndexOf("\n"), trimmed.lastIndexOf(";"));
     if (splitIdx !== -1) {
@@ -115,7 +182,6 @@ function compileScript(
       }
     }
 
-    // 3. Fall back to plain multi-statement async IIFE
     const blockScript = new vm.Script(`(async () => {\n${code}\n})()`, opts);
     return { script: blockScript, wrappedAsync: true };
   }
@@ -123,13 +189,7 @@ function compileScript(
 
 function resolveCwd(cwd?: string): string | null {
   if (!cwd) return null;
-  const expanded =
-    cwd === "~"
-      ? os.homedir()
-      : cwd.startsWith("~/") || cwd.startsWith("~\\")
-        ? path.join(os.homedir(), cwd.slice(2))
-        : cwd;
-  const resolved = path.resolve(expanded);
+  const resolved = path.resolve(expandHomePath(cwd));
   return fs.existsSync(resolved) ? resolved : null;
 }
 
@@ -150,11 +210,85 @@ export class JsReplRuntime {
   createSession(sessionId: string, cwd?: string): JsReplSession {
     const effectiveCwd = resolveCwd(cwd) || DEFAULT_CWD;
     const activeLogsRef: { current: string[] | null } = { current: null };
+    const activeImagesRef: { current: EmittedImage[] | null } = { current: null };
+    const sessionCwdRef = { current: effectiveCwd };
 
     const pushLog = (level: string, args: unknown[]): void => {
       if (!activeLogsRef.current) return;
       const line = level === "log" ? formatArgs(args) : `[${level}] ${formatArgs(args)}`;
       activeLogsRef.current.push(line);
+    };
+
+    const emitImage = (
+      input: EmitImageInput,
+      mimeType?: string,
+    ): { ok: true; mimeType: string; bytes: number; index: number } => {
+      const target = activeImagesRef.current;
+      if (!target) {
+        throw new Error("emitImage() can only be called during an active js_eval execution.");
+      }
+      if (target.length >= MAX_EMITTED_IMAGES) {
+        throw new Error(`Maximum of ${MAX_EMITTED_IMAGES} images per js_eval call exceeded.`);
+      }
+
+      let data: string;
+      let resolvedMime: string;
+      let bytes: number;
+
+      if (typeof input === "string") {
+        const resolvedPath = path.resolve(sessionCwdRef.current, expandHomePath(input));
+        const buf = fs.readFileSync(resolvedPath);
+        if (buf.length > MAX_IMAGE_BYTES) {
+          throw new Error(`Image exceeds ${MAX_IMAGE_BYTES} byte limit: ${resolvedPath}`);
+        }
+        data = buf.toString("base64");
+        resolvedMime = mimeType || inferImageMimeType(resolvedPath, buf);
+        bytes = buf.length;
+      } else if (Buffer.isBuffer(input) || input instanceof Uint8Array) {
+        const buf = Buffer.isBuffer(input) ? input : Buffer.from(input);
+        if (buf.length > MAX_IMAGE_BYTES) {
+          throw new Error(`Image buffer exceeds ${MAX_IMAGE_BYTES} byte limit.`);
+        }
+        data = buf.toString("base64");
+        resolvedMime = mimeType || inferImageMimeType(undefined, buf);
+        bytes = buf.length;
+      } else if (
+        input &&
+        typeof input === "object" &&
+        "path" in input &&
+        typeof input.path === "string"
+      ) {
+        const resolvedPath = path.resolve(sessionCwdRef.current, expandHomePath(input.path));
+        const buf = fs.readFileSync(resolvedPath);
+        if (buf.length > MAX_IMAGE_BYTES) {
+          throw new Error(`Image exceeds ${MAX_IMAGE_BYTES} byte limit: ${resolvedPath}`);
+        }
+        data = buf.toString("base64");
+        resolvedMime = mimeType || input.mimeType || inferImageMimeType(resolvedPath, buf);
+        bytes = buf.length;
+      } else if (
+        input &&
+        typeof input === "object" &&
+        "data" in input &&
+        typeof input.data === "string" &&
+        "mimeType" in input &&
+        typeof input.mimeType === "string"
+      ) {
+        const buf = Buffer.from(input.data, "base64");
+        if (buf.length > MAX_IMAGE_BYTES) {
+          throw new Error(`Image data exceeds ${MAX_IMAGE_BYTES} byte limit.`);
+        }
+        data = input.data;
+        resolvedMime = mimeType || input.mimeType;
+        bytes = buf.length;
+      } else {
+        throw new Error(
+          "emitImage(input, mimeType?) expects a file path, Buffer/Uint8Array, { path, mimeType? }, or { data, mimeType }.",
+        );
+      }
+
+      target.push({ data, mimeType: resolvedMime });
+      return { ok: true, mimeType: resolvedMime, bytes, index: target.length - 1 };
     };
 
     const capturedConsole = {
@@ -173,6 +307,7 @@ export class JsReplRuntime {
 
     const sandbox: Record<string, unknown> = {
       console: capturedConsole,
+      emitImage,
       process,
       Buffer,
       URL,
@@ -220,7 +355,12 @@ export class JsReplRuntime {
 
     const session: JsReplSession = {
       id: sessionId,
-      cwd: effectiveCwd,
+      get cwd() {
+        return sessionCwdRef.current;
+      },
+      set cwd(next: string) {
+        sessionCwdRef.current = next;
+      },
       createdAt: Date.now(),
       updatedAt: Date.now(),
       evalCount: 0,
@@ -229,6 +369,12 @@ export class JsReplRuntime {
       },
       set activeLogs(logs: string[] | null) {
         activeLogsRef.current = logs;
+      },
+      get activeImages() {
+        return activeImagesRef.current;
+      },
+      set activeImages(images: EmittedImage[] | null) {
+        activeImagesRef.current = images;
       },
       context: ctx,
     };
@@ -295,7 +441,9 @@ export class JsReplRuntime {
     session.updatedAt = Date.now();
 
     const logs: string[] = [];
+    const emittedImages: EmittedImage[] = [];
     session.activeLogs = logs;
+    session.activeImages = emittedImages;
 
     const startedAt = Date.now();
     const filename = `repl:${session.id}#${session.evalCount}.mjs`;
@@ -367,6 +515,7 @@ export class JsReplRuntime {
         }
       }
       session.activeLogs = null;
+      session.activeImages = null;
     }
 
     const consoleRaw = logs.join("\n");
@@ -398,6 +547,9 @@ export class JsReplRuntime {
       console: consoleOut.text,
       console_truncated: consoleOut.truncated,
       error: errorText,
+      ...(emittedImages.length > 0
+        ? { emitted_images: emittedImages.length, images: emittedImages }
+        : {}),
     };
   }
 

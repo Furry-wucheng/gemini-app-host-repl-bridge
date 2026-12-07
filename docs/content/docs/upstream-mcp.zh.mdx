@@ -72,6 +72,15 @@ const raw = await mcp.call(
 
 每次调用将 JSON 响应自动解包为 JavaScript 对象，并将原始 MCP 响应挂载到 `result.$raw`。上游工具返回 `isError: true` 时，调用默认抛出异常。
 
+### 处理上游返回的图片
+
+当上游 MCP 工具返回图片时，Host REPL Bridge 将图片保存到 `~/.local/share/host-repl-mcp/tmp/images/` 并返回 `res.images: [{ path, mimeType, bytes }]`。当 AI 助手需要查看图片时，你在同一次 `js_eval` 调用中执行 `emitImage(res.images[0])`：
+
+```js
+const r = await mcp.cua.js({ code: "await cua.getState()" });
+if (r.images?.length) emitImage(r.images[0]);
+```
+
 ### 授权 OAuth 服务
 
 你对配置了 `"auth": "oauth"` 的服务运行 `await mcp.auth(server)`：
