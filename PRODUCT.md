@@ -55,7 +55,8 @@ vendor account and no third party holding the record of what was run.
 ## Brand Commitments
 
 - Name: Host REPL.
-- The pages are in English and Simplified Chinese, following the browser's language.
+- The pages are in English and Simplified Chinese, following the browser's language, and in a light and a
+  dark theme, following the system. The reader can choose another of either.
 - No "Mission Control" or other space, command-centre or fleet-admiral language.
 - The pages must not look AI-generated.
 
@@ -68,7 +69,8 @@ vendor account and no third party holding the record of what was run.
 
 1. The record comes first. What ran, where, when, and whether it worked is the main content.
 2. Say what is wrong and why. A failure or an unreachable machine shows its reason without a click.
-3. Quiet when all is well. Normal states take little ink; problems stand out.
+3. Quiet when all is well. Normal states take little ink; problems stand out. The desk may play, but
+   never at the cost of reading the record or of a click.
 4. Granting access is a decision, not a step. The consent page informs before it asks.
 
 ## Accessibility & Inclusion

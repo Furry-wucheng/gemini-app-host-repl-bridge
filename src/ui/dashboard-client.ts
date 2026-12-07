@@ -3,6 +3,7 @@
  * contain a backtick, a dollar-brace or a closing script tag. test/ui-pages.test.ts parses it.
  *
  * It reads its language, strings and first data from the #boot JSON block, then polls /api/fleet.
+ * After drawing the desk it sends a "desk" event, which is all that play-client.ts needs.
  */
 export const DASHBOARD_CLIENT = String.raw`
 (function () {
@@ -25,6 +26,7 @@ export const DASHBOARD_CLIENT = String.raw`
   var busy = false;
   var askedFor = "";
   var seenTo = Infinity;
+  var fresh = [];
   var filter = readHash();
 
   /* ---------- small helpers ---------- */
@@ -332,6 +334,7 @@ export const DASHBOARD_CLIENT = String.raw`
 
   function makeDevice(n, kind) {
     var b = button(null, function () { setFilter({ machine: filter.machine === n.id ? "" : n.id }); if (filter.machine) reveal(); }, "dev");
+    b.dataset.id = n.id;
     var made = makeArt(kind), art = made.art, glass = made.glass;
     var name = el("b"), status = el("span"), tag = el("span", "tag");
     add(b, art, add(tag, name, status));
@@ -354,11 +357,25 @@ export const DASHBOARD_CLIENT = String.raw`
       });
       if (!runs.length) d.glass.appendChild(el("i", "cur", "$ "));
     }
-    if (d.last !== null && n.online && +runs[runs.length - 1].at > seenTo) {
-      d.art.classList.add("ping");
-      setTimeout(function () { d.art.classList.remove("ping"); }, 900);
-    }
     d.last = last;
+  }
+
+  /* A command that has just arrived types itself onto its machine's screen. */
+  function ping(id) {
+    var d = devices.get(id);
+    if (!d) return;
+    d.art.classList.add("ping");
+    setTimeout(function () { d.art.classList.remove("ping"); }, 900);
+  }
+
+  /* Machines that were just used, newest first. Whoever takes this on shows the commands itself. */
+  function tell() {
+    var ran = fresh.map(function (r) { return { id: r.machine, bad: r.bad, show: function () { ping(r.machine); } }; });
+    var warm = Array.from(devices.keys()).map(nodeById).filter(function (n) { return n && n.online; })
+      .sort(function (a, b) { return usedAt(b) - usedAt(a) || b.is_default - a.is_default; })[0];
+    fresh = [];
+    var left = document.dispatchEvent(new CustomEvent("desk", { cancelable: true, detail: { ran: ran, warm: warm ? warm.id : "" } }));
+    if (left) ran.forEach(function (r) { r.show(); });
   }
 
   /*
@@ -473,6 +490,7 @@ export const DASHBOARD_CLIENT = String.raw`
     }
     renderDown();
     renderList();
+    if (data) tell();
   }
 
   /* ---------- when not all machines fit on the desk: which are down, and the list of all ---------- */
@@ -772,6 +790,9 @@ export const DASHBOARD_CLIENT = String.raw`
       loadedAt = Date.now();
       skew = data.now ? loadedAt - data.now : 0;
       entries = readEntries();
+      fresh = entries.filter(function (r, i) {
+        return r.tool && r.machine && +r.at > seenTo && entries.findIndex(function (x) { return x.tool && x.machine === r.machine; }) === i;
+      });
       failing = false;
     } catch (e) {
       failing = true;
@@ -790,7 +811,11 @@ export const DASHBOARD_CLIENT = String.raw`
 
   /* ---------- controls ---------- */
 
-  $("pause").addEventListener("click", function () { paused = !paused; if (paused) renderTop(); else load(); });
+  $("pause").addEventListener("click", function () {
+    paused = !paused;
+    document.documentElement.classList.toggle("paused", paused);
+    if (paused) renderTop(); else load();
+  });
   $("all").addEventListener("click", function () {
     var d = devices.get(filter.machine);
     setFilter({ machine: "" });

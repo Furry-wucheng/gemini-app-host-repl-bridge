@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import { langOf } from "../ui/request-lang.js";
+import { prefsOf } from "../ui/request-prefs.js";
 import { renderConsentPage, renderMessagePage } from "../ui/templates.js";
 import type { ExternalIdpUser } from "./external-idp.js";
 
@@ -364,7 +364,7 @@ export class InboundOAuthServer {
     opts: { error?: "wrong" | "sso_required"; authenticatedUser?: string; returnTo?: string } = {},
   ): string {
     return renderConsentPage({
-      lang: langOf(c),
+      ...prefsOf(c),
       clientName: consent.client_name,
       redirectUri: consent.redirect_uri,
       fields: { csrf },
@@ -377,7 +377,7 @@ export class InboundOAuthServer {
   }
 
   private authErrorPage(c: Context, reason: string) {
-    return c.html(renderMessagePage({ lang: langOf(c), kind: "auth_error", reason }), 400, {
+    return c.html(renderMessagePage({ ...prefsOf(c), kind: "auth_error", reason }), 400, {
       "Cache-Control": "no-store",
     });
   }

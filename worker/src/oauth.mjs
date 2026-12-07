@@ -1,4 +1,4 @@
-import { pickLang, renderConsentPage, renderMessagePage } from "../../src/ui/templates.ts";
+import { pickPrefs, renderConsentPage, renderMessagePage } from "../../src/ui/templates.ts";
 import {
   htmlResponse,
   jsonResponse,
@@ -11,8 +11,8 @@ import {
 const AUTH_CODE_TTL_MS = 5 * 60 * 1000;
 const CSRF_TTL_MS = 10 * 60 * 1000;
 
-function langOf(request) {
-  return pickLang(request.headers.get("accept-language"), request.headers.get("cookie"));
+function prefsOf(request) {
+  return pickPrefs(request.headers.get("accept-language"), request.headers.get("cookie"));
 }
 
 export class WorkerOAuthProvider {
@@ -319,7 +319,7 @@ export class WorkerOAuthProvider {
       !this.password && !this.externalIdp?.enabled ? "no_password" : error;
     return htmlResponse(
       renderConsentPage({
-        lang: langOf(request),
+        ...prefsOf(request),
         clientName: v.client.client_name,
         redirectUri: v.redirectUri,
         fields: {
@@ -343,7 +343,7 @@ export class WorkerOAuthProvider {
   }
 
   _authErrorPage(request, reason) {
-    return htmlResponse(renderMessagePage({ lang: langOf(request), kind: "auth_error", reason }), 400);
+    return htmlResponse(renderMessagePage({ ...prefsOf(request), kind: "auth_error", reason }), 400);
   }
 
   async _handleAuthorizeGet(request, url) {

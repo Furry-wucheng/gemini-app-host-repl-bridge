@@ -1,4 +1,4 @@
-import { pickLang, renderDashboardPage, renderLoginPage } from "../../src/ui/templates.ts";
+import { pickPrefs, renderDashboardPage, renderLoginPage } from "../../src/ui/templates.ts";
 import {
   htmlResponse,
   jsonResponse,
@@ -10,6 +10,10 @@ import {
 
 const SESSION_COOKIE = "host_repl_ui_session";
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+function prefsOf(request) {
+  return pickPrefs(request.headers.get("accept-language"), request.headers.get("cookie"));
+}
 
 export class WorkerDashboardUI {
   constructor({ sql, env, isBearerAuthorized, getFleetData, externalIdp = null }) {
@@ -82,10 +86,9 @@ export class WorkerDashboardUI {
   }
 
   renderLoginError(request, errorMessage, status = 403) {
-    const lang = pickLang(request.headers.get("accept-language"), request.headers.get("cookie"));
     return htmlResponse(
       renderLoginPage({
-        lang,
+        ...prefsOf(request),
         errorMessage,
         oauthEnabled: this.oauthEnabled,
         idpName: this.externalIdp?.enabled ? this.externalIdp.displayName : undefined,
@@ -97,7 +100,7 @@ export class WorkerDashboardUI {
 
   async handleRequest(request, url) {
     const { pathname } = url;
-    const lang = pickLang(request.headers.get("accept-language"), request.headers.get("cookie"));
+    const prefs = prefsOf(request);
 
     if (pathname === "/login" && request.method === "GET") {
       if (await this._isCookieAuthed(request)) {
@@ -105,7 +108,7 @@ export class WorkerDashboardUI {
       }
       return htmlResponse(
         renderLoginPage({
-          lang,
+          ...prefs,
           oauthEnabled: this.oauthEnabled,
           idpName: this.externalIdp?.enabled ? this.externalIdp.displayName : undefined,
           allowPassword: this.allowPassword,
@@ -117,7 +120,7 @@ export class WorkerDashboardUI {
       if (!this.allowPassword) {
         return htmlResponse(
           renderLoginPage({
-            lang,
+            ...prefs,
             error: "password_disabled",
             oauthEnabled: this.oauthEnabled,
             idpName: this.externalIdp?.enabled ? this.externalIdp.displayName : undefined,
@@ -140,13 +143,13 @@ export class WorkerDashboardUI {
 
       if (!this.password) {
         return htmlResponse(
-          renderLoginPage({ lang, error: "not_configured", oauthEnabled: this.oauthEnabled }),
+          renderLoginPage({ ...prefs, error: "not_configured", oauthEnabled: this.oauthEnabled }),
           503
         );
       }
       if (!timingSafeEqualStr(submitted, this.password)) {
         return htmlResponse(
-          renderLoginPage({ lang, error: "wrong", oauthEnabled: this.oauthEnabled }),
+          renderLoginPage({ ...prefs, error: "wrong", oauthEnabled: this.oauthEnabled }),
           403
         );
       }
@@ -198,7 +201,7 @@ export class WorkerDashboardUI {
       if (!authed) {
         return Response.redirect(new URL("/login", url).toString(), 302);
       }
-      return htmlResponse(renderDashboardPage({ lang, initial: this.getFleetData() }));
+      return htmlResponse(renderDashboardPage({ ...prefs, initial: this.getFleetData() }));
     }
 
     return null;

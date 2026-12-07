@@ -70,7 +70,10 @@ reached has its screen off. Below the desk, on the same white surface, is the re
 The picture makes the page friendly and quick to recognise. It is never the only carrier of a fact:
 every device has its name and its state in words under it, and is a real button.
 
-In the dark theme it is night: the wall and desk go dark, the screens and the lamp stay lit.
+In the dark theme it is night: the wall and desk go dark, the screens and the lamp stay lit. The pages
+follow the system's theme until the reader pulls the ceiling lamp.
+
+The desk is also a little alive. See Play.
 
 The sign-in, consent and message pages are the same desk with one device, whose screen is the page.
 
@@ -84,7 +87,10 @@ The sign-in, consent and message pages are the same desk with one device, whose 
   else is orange, so a calm page has none. **Warn-soft** is behind a warning.
 - **Accent** (blue) is for focus rings, the caret and text selection, not for decoration or buttons.
 - There is no green for "fine". Fine is quiet.
-- Device and plant colours (`--bezel`, `--screen`, `--rack`, `--leaf` and so on) are for drawings only.
+- Device, plant and toy colours (`--bezel`, `--screen`, `--leaf`, `--fur`, `--party-1` and so on) are for
+  drawings only.
+- A theme the reader chose is `data-theme` on `<html>`, written by the server from the `host_repl_theme`
+  cookie, so no page flashes the other theme first. Back at the system's theme, the cookie is removed.
 
 ## Typography
 
@@ -130,13 +136,48 @@ gradients or highlights. Records are separated by hairlines, not boxed.
 - **Screen.** On single-purpose pages, the device's screen holds the form. On phones and in short
   windows the device goes and the sheet stays.
 
+- **Ceiling lamp.** The theme switch: a toggle button called "Dark theme" that can also be pulled. It
+  hangs in a gap of the top bar, clear of the words under it, and is left out if there is no gap.
+
+## Play
+
+`src/ui/play-client.ts` hears one event, "desk", which says which machines have just been used and which
+was used last. Without the script the dashboard still works and still says everything.
+
+| What | When | Why it is there |
+|---|---|---|
+| A paper plane flies into a machine, and crashes if the command failed | A command arrives | Shows where the agent is working |
+| Lightning, then a rain cloud | A machine goes down | Shows which one, across the room |
+| A rainbow; confetti if it was the last one down | A machine is back | Good news |
+| A cat moves to a machine and falls asleep | It is the one used last | It is warm there |
+| Night spreads from the bulb | The lamp is pulled | The theme switch |
+| The machines fall onto the desk | First visit of the day | A hello |
+| A machine can be thrown; the cat can be startled; five clicks on the name | The reader plays | Fun |
+
+The rules:
+
+- **It says nothing that words do not.** A cloud has its "Connection timed out" under it, a crash has its
+  record in the list. Toys are hidden from screen readers.
+- **It is never in the way.** Nothing on top of the page takes a click, except the cat, and a click on the
+  cat selects nothing. A throw needs 8px of movement, so that an unsteady click is still a click.
+- **It is never waited for.** The record is in the list at once. Only the line on the small screen waits
+  for its plane, 2 seconds at most.
+- **It is rare enough to stay fun.** Three planes at a time, a loop at most every 20 seconds, confetti at
+  most every 5 minutes, the fall once a day.
+- **It can be stopped.** With reduced motion nothing moves: the cloud, the cat and the lamp are simply
+  there. Pausing the refresh stops what would go on and on: the rain and the cat's breathing. Nothing
+  starts in a hidden tab or out of view.
+- **It costs nothing at rest.** What runs all the time animates only `transform` and `opacity` of whole
+  elements.
+
 ## Do's and Don'ts
 
 - Do keep what the reader is looking at still. A refresh keeps focus, open records and scroll position.
   A machine that comes out of the cabinet takes the place of the one unused longest; the others stay
   put, and nothing changes places under the pointer. The list keeps the order it opened with.
-- Do move things only to show that something happened: a new command types itself onto its screen and
-  its record is tinted for a moment. Under 300ms otherwise, and never with reduced motion.
+- Do keep the controls quick: under 300ms, and no motion with reduced motion. A new record is tinted for a
+  moment. Longer motion belongs to the desk and follows the rules of Play; the list, the menus and the
+  other pages do not play.
 - Do write in both languages, in `src/ui/messages.ts`: "machine" and "hub", never "node" or "fleet".
 - Don't add cards, badges, status dots, statistics tiles, gradients, glows or icons beside headings.
 - Don't put a script or an outside asset on the consent page. Its security policy blocks both.

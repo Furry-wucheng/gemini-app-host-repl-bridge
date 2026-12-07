@@ -1,10 +1,10 @@
-import { type Lang, translator } from "./i18n.js";
+import { translator } from "./i18n.js";
 import { escapeHtml, languageButton, page } from "./layout.js";
+import type { PagePrefs } from "./prefs.js";
 import { LAMP, PLANT } from "./props.js";
 import { SOLO_CSS } from "./styles.js";
 
-interface SoloOptions {
-  lang: Lang;
+interface SoloOptions extends PagePrefs {
   title: string;
   content: string;
   device: "laptop" | "monitor";
@@ -14,13 +14,14 @@ interface SoloOptions {
 }
 
 /** A page with one job, shown on the screen of a device that stands on the desk. */
-function soloPage({ lang, title, content, device, corner = "", icon }: SoloOptions): string {
+function soloPage({ lang, theme, title, content, device, corner = "", icon }: SoloOptions): string {
   const stand =
     device === "laptop"
       ? `<div class="base"></div>${LAMP}${PLANT}`
       : '<div class="leg"></div><div class="foot"></div>';
   return page({
     lang,
+    theme,
     title: `${title} – Host REPL`,
     css: SOLO_CSS,
     icon,
@@ -35,8 +36,7 @@ function alertBlock(message: string): string {
   return `<p class="alert bad" role="alert">${message}</p>`;
 }
 
-export interface LoginPageOptions {
-  lang?: Lang;
+export interface LoginPageOptions extends Partial<PagePrefs> {
   error?: "wrong" | "not_configured" | "password_disabled";
   /** Free-form error message (e.g. from external IdP callback). */
   errorMessage?: string;
@@ -50,6 +50,7 @@ export interface LoginPageOptions {
 
 export function renderLoginPage({
   lang = "en",
+  theme,
   error,
   errorMessage,
   oauthEnabled = false,
@@ -93,6 +94,7 @@ export function renderLoginPage({
     : "";
   return soloPage({
     lang,
+    theme,
     title: t("login_title"),
     device: "laptop",
     corner: languageButton(lang, "btn onwall", "/login"),
@@ -106,8 +108,7 @@ ${formBlock}
   });
 }
 
-export interface ConsentPageOptions {
-  lang?: Lang;
+export interface ConsentPageOptions extends Partial<PagePrefs> {
   clientName: string;
   redirectUri: string;
   /** Hidden fields the host needs back with the decision, its CSRF token among them. */
@@ -129,6 +130,7 @@ export interface ConsentPageOptions {
  */
 export function renderConsentPage({
   lang = "en",
+  theme,
   clientName,
   redirectUri,
   fields,
@@ -171,6 +173,7 @@ export function renderConsentPage({
   const canApprove = Boolean(authenticatedUser || allowPassword);
   return soloPage({
     lang,
+    theme,
     title: t("consent_title", { name: clientName }),
     device: "monitor",
     icon: false,
@@ -193,8 +196,7 @@ ${ssoButton}
   });
 }
 
-export interface MessagePageOptions {
-  lang?: Lang;
+export interface MessagePageOptions extends Partial<PagePrefs> {
   /**
    * - `auth_error`: an app's request for access cannot be shown or has expired.
    * - `callback_ok`, `callback_failed`: the outcome of signing in to an upstream MCP server.
@@ -208,6 +210,7 @@ export interface MessagePageOptions {
 
 export function renderMessagePage({
   lang = "en",
+  theme,
   kind,
   name = "",
   reason,
@@ -215,6 +218,7 @@ export function renderMessagePage({
   const t = translator(lang);
   return soloPage({
     lang,
+    theme,
     title: t(`${kind}_title`, { name }),
     device: "laptop",
     content: `<h1>${t(`${kind}_title`, { name: escapeHtml(name) })}</h1>

@@ -5,6 +5,49 @@
  * self-contained HTML, so these strings are inlined: no web font, no external request.
  */
 
+const DARK = `
+  --wall: #182b3a;
+  --wall-press: #22394b;
+  --desk: #0d151c;
+  --ink: #e9f0f6;
+  --ink-2: #9fb0be;
+  --ink-wall: #a9bfd1;
+  --line: #21303c;
+  --edge: #657789;
+  --field: #18252f;
+  --field-press: #22323f;
+  --accent: #7db8f5;
+  --accent-soft: #17324a;
+  --warn: #ff9d6b;
+  --warn-soft: #37221a;
+
+  --bezel: #04080c;
+  --screen: #14466f;
+  --screen-ink: #c9e6fd;
+  --screen-off: #1b232b;
+  --metal: #5c6a77;
+  --metal-2: #465461;
+  --rack: #3a4753;
+  --rack-bay: #4a5966;
+  --rack-slot: #2c3741;
+  --rack-off: #2b3742;
+  --rack-bay-off: #35434f;
+  --rack-slot-off: #2b3742;
+  --led-off: #4d5c69;
+  --lamp: #ffd98a;
+  --beam: rgb(255 217 138 / .16);
+  --fur: #8c99a7;
+  --fur-2: #a0acb8;
+  --cloud: #8da2b5;
+  --drop: #7db8f5;
+  --puff: #40566a;
+  --leaf: #2f6b51;
+  --leaf-2: #3f8264;
+  --pot: #a86a4a;
+  --pot-2: #93593b;
+  --shadow: rgb(0 0 0 / .5);
+`;
+
 const TOKENS = `
 :root {
   color-scheme: light dark;
@@ -42,6 +85,21 @@ const TOKENS = `
   --led-off: #7b8792;
   --lamp: #f0b94a;
   --beam: transparent;
+  --fur: #39414c;
+  --fur-2: #4a5461;
+  --cloud: #7f90a0;
+  --drop: #4f8cc2;
+  --puff: #ffffff;
+  --paper: #ffffff;
+  --paper-2: #d3e0ea;
+  --paper-3: #8fa8bd;
+  --iris: #f3d25c;
+  --nose: #f0a6a0;
+  --party-1: #e2725b;
+  --party-2: #f0b94a;
+  --party-3: #57a883;
+  --party-4: #4a90d9;
+  --party-5: #a27fd6;
   --leaf: #3f8f6a;
   --leaf-2: #57a883;
   --pot: #d98e66;
@@ -64,45 +122,10 @@ const TOKENS = `
   --ease: cubic-bezier(.23, 1, .32, 1);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --wall: #182b3a;
-    --wall-press: #22394b;
-    --desk: #0d151c;
-    --ink: #e9f0f6;
-    --ink-2: #9fb0be;
-    --ink-wall: #a9bfd1;
-    --line: #21303c;
-    --edge: #657789;
-    --field: #18252f;
-    --field-press: #22323f;
-    --accent: #7db8f5;
-    --accent-soft: #17324a;
-    --warn: #ff9d6b;
-    --warn-soft: #37221a;
-
-    --bezel: #04080c;
-    --screen: #14466f;
-    --screen-ink: #c9e6fd;
-    --screen-off: #1b232b;
-    --metal: #5c6a77;
-    --metal-2: #465461;
-    --rack: #3a4753;
-    --rack-bay: #4a5966;
-    --rack-slot: #2c3741;
-    --rack-off: #2b3742;
-    --rack-bay-off: #35434f;
-    --rack-slot-off: #2b3742;
-    --led-off: #4d5c69;
-    --lamp: #ffd98a;
-    --beam: rgb(255 217 138 / .16);
-    --leaf: #2f6b51;
-    --leaf-2: #3f8264;
-    --pot: #a86a4a;
-    --pot-2: #93593b;
-    --shadow: rgb(0 0 0 / .5);
-  }
-}
+/* The system's choice, unless the reader has made one by pulling the lamp. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; ${DARK}}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ${DARK}} }
 `;
 
 const BASE = `
@@ -189,14 +212,14 @@ const PROPS = `
 /** Wall, desk and the devices that stand on it. `--u` scales the drawings; 1em is 10px at scale 1. */
 const DASHBOARD = `
 .scene { background: var(--wall); }
-.intro { padding-block: clamp(.5rem, 2vw, 1.25rem) .75rem; }
+.intro { padding-block: clamp(.5rem, 2vw, 1.25rem) 1rem; }
 .intro h1 { max-width: 34ch; }
 .sub { margin-top: .5rem; color: var(--ink-wall); font-size: var(--t-lg); max-width: 48rem; }
 .updated { color: var(--ink-wall); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
 .stale { display: flex; gap: .5rem; width: fit-content; margin-bottom: 1rem; }
 
 .room {
-  --u: 1; --cols: 1; --min: 8.5rem; --span: 0px; --cap: 5.25rem; --h: calc(212px * var(--u) + 2rem);
+  --u: 1; --cols: 1; --min: 8.5rem; --span: 0px; --cap: 5.25rem; --h: calc(212px * var(--u) + 3rem);
   position: relative;
   background:
     linear-gradient(var(--desk) 0 0) bottom / 100% 2px no-repeat,
@@ -378,7 +401,7 @@ select.pill { max-width: 12rem; border-inline-end: .75rem solid transparent; cur
 body { overflow-anchor: none; }
 
 @media (max-width: 47.9375rem) {
-  .room { --h: calc(212px * var(--u) + 1.25rem); }
+  .room { --h: calc(212px * var(--u) + 1.75rem); }
   .desk, [data-few="true"] > .desk { column-gap: 6px; }
   .tag { padding-inline: .375rem; }
   .tag b { font-size: var(--t-md); }
