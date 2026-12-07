@@ -145,10 +145,115 @@ if (stdioMode) {
     }),
   });
   fleetUiRef = fleetUi;
+  const MAX_MCP_SESSIONS = 256;
   const sessions = new Map<
     string,
     { transport: WebStandardStreamableHTTPServerTransport; server: McpServer }
   >();
+  const rehydrating = new Map<
+    string,
+    Promise<{ transport: WebStandardStreamableHTTPServerTransport; server: McpServer }>
+  >();
+
+  function touchSession(
+    id: string,
+    entry: { transport: WebStandardStreamableHTTPServerTransport; server: McpServer },
+  ) {
+    sessions.delete(id);
+    sessions.set(id, entry);
+    while (sessions.size > MAX_MCP_SESSIONS) {
+      const oldestKey = sessions.keys().next().value;
+      if (!oldestKey || oldestKey === id) break;
+      const oldest = sessions.get(oldestKey);
+      sessions.delete(oldestKey);
+      oldest?.transport.close().catch(() => {});
+    }
+  }
+
+  function isValidSessionId(id: string): boolean {
+    return id.length > 0 && id.length <= 256 && /^[\x21-\x7E]+$/.test(id);
+  }
+
+  async function rehydrateSession(
+    sessionId: string,
+    protocolVersion?: string,
+  ): Promise<{ transport: WebStandardStreamableHTTPServerTransport; server: McpServer }> {
+    const existing = sessions.get(sessionId);
+    if (existing) {
+      touchSession(sessionId, existing);
+      return existing;
+    }
+    const pending = rehydrating.get(sessionId);
+    if (pending) return pending;
+
+    const promise = (async () => {
+      const mcpServer = makeMcpServer();
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: () => sessionId,
+        enableJsonResponse: true,
+        onsessioninitialized: (id) => {
+          touchSession(id, { transport, server: mcpServer });
+        },
+        onsessionclosed: (id) => {
+          sessions.delete(id);
+        },
+      });
+      transport.onclose = () => {
+        if (transport.sessionId) {
+          sessions.delete(transport.sessionId);
+        }
+      };
+      await mcpServer.connect(transport);
+
+      const ver = protocolVersion || "2025-03-26";
+      const initReq = new Request("http://127.0.0.1/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+      });
+      const initRes = await transport.handleRequest(initReq, {
+        parsedBody: {
+          jsonrpc: "2.0",
+          id: "rehydrate-init",
+          method: "initialize",
+          params: {
+            protocolVersion: ver,
+            capabilities: {},
+            clientInfo: { name: "rehydrated-client", version: "1.0.0" },
+          },
+        },
+      });
+      if (!initRes.ok) {
+        throw new Error(`Failed to rehydrate MCP session (${initRes.status})`);
+      }
+
+      const notifReq = new Request("http://127.0.0.1/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-session-id": sessionId,
+          "mcp-protocol-version": ver,
+        },
+      });
+      await transport.handleRequest(notifReq, {
+        parsedBody: { jsonrpc: "2.0", method: "notifications/initialized" },
+      });
+
+      const entry = { transport, server: mcpServer };
+      touchSession(sessionId, entry);
+      return entry;
+    })();
+
+    rehydrating.set(sessionId, promise);
+    try {
+      return await promise;
+    } finally {
+      rehydrating.delete(sessionId);
+    }
+  }
 
   const app = new Hono();
 
@@ -259,18 +364,21 @@ if (stdioMode) {
       }
 
       if (sessionId) {
-        const existing = sessions.get(sessionId);
-        if (!existing) {
+        if (!isValidSessionId(sessionId)) {
           return c.json(
             {
               jsonrpc: "2.0",
               id: null,
-              error: { code: -32001, message: "Session not found" },
+              error: { code: -32000, message: "Bad Request: Invalid session ID" },
             },
-            404,
+            400,
           );
         }
-        return existing.transport.handleRequest(c.req.raw, { parsedBody: body });
+        const entry =
+          sessions.get(sessionId) ??
+          (await rehydrateSession(sessionId, c.req.header("mcp-protocol-version")));
+        touchSession(sessionId, entry);
+        return entry.transport.handleRequest(c.req.raw, { parsedBody: body });
       }
 
       if (!isInitializeRequest(body)) {
@@ -289,7 +397,7 @@ if (stdioMode) {
         sessionIdGenerator: () => crypto.randomUUID(),
         enableJsonResponse: true,
         onsessioninitialized: (id) => {
-          sessions.set(id, { transport, server: mcpServer });
+          touchSession(id, { transport, server: mcpServer });
         },
         onsessionclosed: (id) => {
           sessions.delete(id);
@@ -307,13 +415,18 @@ if (stdioMode) {
     }
 
     if (c.req.method === "GET" || c.req.method === "DELETE") {
-      if (!sessionId) {
-        return c.text("Missing Mcp-Session-Id header", 400);
+      if (!sessionId || !isValidSessionId(sessionId)) {
+        return c.text("Missing or invalid Mcp-Session-Id header", 400);
       }
       const existing = sessions.get(sessionId);
       if (!existing) {
-        return c.text("Session not found", 404);
+        if (c.req.method === "DELETE") {
+          return c.body(null, 204);
+        }
+        const entry = await rehydrateSession(sessionId, c.req.header("mcp-protocol-version"));
+        return entry.transport.handleRequest(c.req.raw);
       }
+      touchSession(sessionId, existing);
       return existing.transport.handleRequest(c.req.raw);
     }
 
