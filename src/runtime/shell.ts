@@ -34,6 +34,7 @@ const DEFAULT_TIMEOUT_MS = Number(process.env.HOST_REPL_DEFAULT_TIMEOUT_MS || 30
 const MAX_TIMEOUT_MS = Number(process.env.HOST_REPL_MAX_TIMEOUT_MS || 600_000);
 const DEFAULT_MAX_OUTPUT_BYTES = Number(process.env.HOST_REPL_MAX_OUTPUT_BYTES || 65_536);
 const BG_BUFFER_MAX_BYTES = Number(process.env.HOST_REPL_BG_BUFFER_BYTES || 262_144);
+const MAX_SESSIONS = 32;
 
 export interface ShellSession {
   cwd: string;
@@ -251,7 +252,14 @@ export class ShellRuntime {
         env: {},
         updatedAt: Date.now(),
       };
-      this.sessions.set(sessionId, session);
+    } else {
+      this.sessions.delete(sessionId);
+    }
+    this.sessions.set(sessionId, session);
+    while (this.sessions.size > MAX_SESSIONS) {
+      const oldest = this.sessions.keys().next().value;
+      if (oldest === undefined) break;
+      this.sessions.delete(oldest);
     }
     return session;
   }

@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { JsReplRuntime } from "../src/runtime/js-repl.js";
 import {
   buildShellArgs,
   isCmdExe,
   isPowerShell,
   PS_UTF8_PREAMBLE,
+  ShellRuntime,
   wrapCommandWithPwdCapture,
 } from "../src/runtime/shell.js";
 
@@ -54,5 +56,43 @@ describe("cross-platform shell helpers", () => {
     const posixWrapped = wrapCommandWithPwdCapture("/bin/zsh", "cd /tmp", "/tmp/pwd.tmp");
     expect(posixWrapped).toContain("trap ");
     expect(posixWrapped).toContain("$__HOST_REPL_PWD_FILE");
+  });
+});
+
+describe("session LRU eviction (cap 32 per node)", () => {
+  it("evicts the least-recently-used shell session once active sessions exceed 32", () => {
+    const rt = new ShellRuntime();
+    for (let i = 0; i < 32; i++) {
+      rt.getSession(`s-${i}`);
+    }
+    expect(rt.getStats().active_sessions).toBe(32);
+
+    // Touch s-0 so s-1 becomes the oldest
+    rt.getSession("s-0");
+    rt.getSession("s-32");
+
+    expect(rt.getStats().active_sessions).toBe(32);
+    expect(rt.resetSession("s-1").existed).toBe(false);
+    expect(rt.resetSession("s-0").existed).toBe(true);
+    expect(rt.resetSession("s-32").existed).toBe(true);
+  });
+
+  it("evicts the least-recently-used JS REPL session once active sessions exceed 32", async () => {
+    const repl = new JsReplRuntime();
+    for (let i = 0; i < 32; i++) {
+      await repl.eval({ session_id: `j-${i}`, code: `var tag = ${i}; tag` });
+    }
+    expect(repl.getStats().active_sessions).toBe(32);
+
+    // Touch j-0 so j-1 becomes the oldest
+    const kept = await repl.eval({ session_id: "j-0", code: "tag" });
+    expect(kept.result).toBe("0");
+
+    // Creating j-32 should evict j-1
+    await repl.eval({ session_id: "j-32", code: "var tag = 32; tag" });
+    expect(repl.getStats().active_sessions).toBe(32);
+    expect(repl.reset({ session_id: "j-1" }).existed).toBe(false);
+    expect(repl.reset({ session_id: "j-0" }).existed).toBe(true);
+    expect(repl.reset({ session_id: "j-32" }).existed).toBe(true);
   });
 });
