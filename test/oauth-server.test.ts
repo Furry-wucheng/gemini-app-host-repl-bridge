@@ -1,0 +1,163 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { InboundOAuthServer, matchRedirectUri } from "../src/auth/oauth-server.js";
+
+function sha256Base64Url(input: string): string {
+  return crypto
+    .createHash("sha256")
+    .update(input, "utf8")
+    .digest("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+describe("InboundOAuthServer (OAuth 2.1)", () => {
+  let stateDir: string;
+  let oauth: InboundOAuthServer;
+  let app: ReturnType<InboundOAuthServer["createRoutes"]>;
+  const password = "test-secret-password";
+
+  beforeAll(() => {
+    stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-oauth-srv-"));
+    oauth = new InboundOAuthServer({
+      enabled: true,
+      stateDir,
+      publicUrl: "https://mcp.example.com",
+      password,
+    });
+    app = oauth.createRoutes();
+  });
+
+  afterAll(() => {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  it("matches exact, wildcard, and Google dynamic redirect URIs", () => {
+    expect(matchRedirectUri(["https://app.example.com/cb"], "https://app.example.com/cb")).toBe(
+      true,
+    );
+    expect(matchRedirectUri(["https://app.example.com/cb"], "https://evil.example.com/cb")).toBe(
+      false,
+    );
+    expect(
+      matchRedirectUri(
+        ["https://gemini.google.com/oauth/callback"],
+        "https://abc.googleusercontent.com/oauth/callback",
+      ),
+    ).toBe(true);
+  });
+
+  it("serves RFC 9728 and RFC 8414 discovery metadata", async () => {
+    const pr = await app.request("https://mcp.example.com/.well-known/oauth-protected-resource");
+    expect(pr.status).toBe(200);
+    const prJson = (await pr.json()) as { resource: string; authorization_servers: string[] };
+    expect(prJson.resource).toBe("https://mcp.example.com/mcp");
+    expect(prJson.authorization_servers).toEqual(["https://mcp.example.com"]);
+
+    const asMeta = await app.request(
+      "https://mcp.example.com/.well-known/oauth-authorization-server",
+    );
+    expect(asMeta.status).toBe(200);
+    const asJson = (await asMeta.json()) as {
+      authorization_endpoint: string;
+      token_endpoint: string;
+      registration_endpoint: string;
+    };
+    expect(asJson.authorization_endpoint).toBe("https://mcp.example.com/oauth/authorize");
+    expect(asJson.token_endpoint).toBe("https://mcp.example.com/oauth/token");
+    expect(asJson.registration_endpoint).toBe("https://mcp.example.com/oauth/register");
+  });
+
+  it("runs full DCR -> PKCE authorize -> token -> verify -> refresh -> revoke flow", async () => {
+    // 1. Dynamic Client Registration
+    const regRes = await app.request("https://mcp.example.com/oauth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_name: "Test MCP Client",
+        redirect_uris: ["https://client.example.com/callback"],
+      }),
+    });
+    expect(regRes.status).toBe(201);
+    const reg = (await regRes.json()) as { client_id: string };
+    expect(reg.client_id).toMatch(/^mcp_/);
+
+    // 2. GET /oauth/authorize (render consent form with safe CSP without form-action 'self')
+    const verifier = "pkce-verifier-random-string-1234567890-abcdef";
+    const challenge = sha256Base64Url(verifier);
+    const authGet = await app.request(
+      `https://mcp.example.com/oauth/authorize?response_type=code&client_id=${reg.client_id}&redirect_uri=${encodeURIComponent("https://client.example.com/callback")}&code_challenge=${challenge}&code_challenge_method=S256&state=st123`,
+    );
+    expect(authGet.status).toBe(200);
+    const csp = authGet.headers.get("content-security-policy") || "";
+    expect(csp).not.toContain("form-action");
+    const html = await authGet.text();
+    const csrfMatch = /name="csrf" value="([^"]+)"/.exec(html);
+    expect(csrfMatch?.[1]).toBeTruthy();
+    const csrf = csrfMatch?.[1] ?? "";
+
+    // 3. POST /oauth/authorize with wrong password -> 401
+    const badPost = await app.request("https://mcp.example.com/oauth/authorize", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ csrf, decision: "approve", password: "wrong" }),
+    });
+    expect(badPost.status).toBe(401);
+
+    // 4. POST /oauth/authorize with right password -> 302 with code & state
+    const okPost = await app.request("https://mcp.example.com/oauth/authorize", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ csrf, decision: "approve", password }),
+    });
+    expect(okPost.status).toBe(302);
+    const location = new URL(okPost.headers.get("location") || "");
+    expect(location.origin).toBe("https://client.example.com");
+    expect(location.searchParams.get("state")).toBe("st123");
+    const code = location.searchParams.get("code") || "";
+    expect(code).toBeTruthy();
+
+    // 5. Exchange code for access_token & refresh_token
+    const tokRes = await app.request("https://mcp.example.com/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        client_id: reg.client_id,
+        redirect_uri: "https://client.example.com/callback",
+        code_verifier: verifier,
+      }),
+    });
+    expect(tokRes.status).toBe(200);
+    const tok = (await tokRes.json()) as { access_token: string; refresh_token: string };
+    expect(oauth.verifyAccessToken(`Bearer ${tok.access_token}`)).toBe(true);
+
+    // 6. Refresh token rotation
+    const refRes = await app.request("https://mcp.example.com/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: tok.refresh_token,
+        client_id: reg.client_id,
+      }),
+    });
+    expect(refRes.status).toBe(200);
+    const refreshed = (await refRes.json()) as { access_token: string; refresh_token: string };
+    expect(oauth.verifyAccessToken(`Bearer ${refreshed.access_token}`)).toBe(true);
+
+    // 7. Revoke access token
+    const revRes = await app.request("https://mcp.example.com/oauth/revoke", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token: refreshed.access_token }),
+    });
+    expect(revRes.status).toBe(200);
+    expect(oauth.verifyAccessToken(`Bearer ${refreshed.access_token}`)).toBe(false);
+  });
+});

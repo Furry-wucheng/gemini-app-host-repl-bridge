@@ -1,3 +1,9 @@
+export {
+  InboundOAuthServer,
+  type InboundOAuthServerOptions,
+  isValidRedirectUri,
+  matchRedirectUri,
+} from "./auth/oauth-server.js";
 export { type AuditEntry, AuditLogger } from "./infra/audit.js";
 export { createBearerVerifier, readTokenOrThrow } from "./infra/auth.js";
 export { type AppConfig, loadConfig } from "./infra/config.js";

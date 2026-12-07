@@ -9,7 +9,17 @@ const positiveInt = (fallback: number) =>
   );
 
 const EnvSchema = z.object({
+  HOST_REPL_HOST: z.string().optional(),
   HOST_REPL_PORT: positiveInt(18766),
+  HOST_REPL_PUBLIC_URL: z.string().optional(),
+  HOST_REPL_OAUTH_ENABLED: z.string().optional(),
+  HOST_REPL_OAUTH_PASSWORD: z.string().optional(),
+  HOST_REPL_OAUTH_TOKEN_TTL: positiveInt(3600),
+  HOST_REPL_OAUTH_REFRESH_TTL: positiveInt(30 * 24 * 3600),
+  HOST_REPL_OAUTH_CLIENT_ID: z.string().optional(),
+  HOST_REPL_OAUTH_CLIENT_SECRET: z.string().optional(),
+  HOST_REPL_OAUTH_REDIRECT_URIS: z.string().optional(),
+  HOST_REPL_OAUTH_CLIENT_NAME: z.string().optional(),
   HOST_REPL_DIR: z.string().optional(),
   HOST_REPL_MCP_CONFIG: z.string().optional(),
   HOST_REPL_URL: z.string().optional(),
@@ -43,6 +53,19 @@ export interface AppConfig {
   shellEnvTimeoutMs: number;
   inheritShellEnv: boolean;
   auditEnabled: boolean;
+  publicUrl?: string;
+  oauthServer: {
+    enabled: boolean;
+    password?: string;
+    accessTokenTtlSec: number;
+    refreshTokenTtlSec: number;
+    staticClient?: {
+      clientId: string;
+      clientSecret?: string;
+      clientName?: string;
+      redirectUris: string[];
+    };
+  };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -52,7 +75,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const port = parsed.HOST_REPL_PORT;
 
   return {
-    host: "127.0.0.1",
+    host: parsed.HOST_REPL_HOST || "127.0.0.1",
     port,
     stateDir,
     tokenPath: path.join(stateDir, "token"),
@@ -71,5 +94,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     shellEnvTimeoutMs: parsed.HOST_REPL_SHELL_ENV_TIMEOUT_MS,
     inheritShellEnv: parsed.HOST_REPL_INHERIT_SHELL_ENV !== "0",
     auditEnabled: parsed.HOST_REPL_AUDIT !== "0",
+    publicUrl: parsed.HOST_REPL_PUBLIC_URL?.trim() || undefined,
+    oauthServer: {
+      enabled: parsed.HOST_REPL_OAUTH_ENABLED === "1" || parsed.HOST_REPL_OAUTH_ENABLED === "true",
+      password: parsed.HOST_REPL_OAUTH_PASSWORD?.trim() || undefined,
+      accessTokenTtlSec: parsed.HOST_REPL_OAUTH_TOKEN_TTL,
+      refreshTokenTtlSec: parsed.HOST_REPL_OAUTH_REFRESH_TTL,
+      staticClient:
+        parsed.HOST_REPL_OAUTH_CLIENT_ID?.trim() && parsed.HOST_REPL_OAUTH_REDIRECT_URIS?.trim()
+          ? {
+              clientId: parsed.HOST_REPL_OAUTH_CLIENT_ID.trim(),
+              clientSecret: parsed.HOST_REPL_OAUTH_CLIENT_SECRET?.trim() || undefined,
+              clientName: parsed.HOST_REPL_OAUTH_CLIENT_NAME?.trim() || undefined,
+              redirectUris: parsed.HOST_REPL_OAUTH_REDIRECT_URIS.split(",")
+                .map((u) => u.trim())
+                .filter(Boolean),
+            }
+          : undefined,
+    },
   };
 }

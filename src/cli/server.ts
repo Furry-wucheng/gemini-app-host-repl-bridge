@@ -7,6 +7,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { InboundOAuthServer } from "../auth/oauth-server.js";
 import { AuditLogger } from "../infra/audit.js";
 import { createBearerVerifier, readTokenOrThrow } from "../infra/auth.js";
 import { loadConfig } from "../infra/config.js";
@@ -87,7 +88,18 @@ if (stdioMode) {
     process.exit(1);
   }
 
-  const isAuthorized = createBearerVerifier(token);
+  const verifyStaticBearer = createBearerVerifier(token);
+  const inboundOAuth = new InboundOAuthServer({
+    enabled: config.oauthServer.enabled,
+    stateDir: config.stateDir,
+    publicUrl: config.publicUrl,
+    password: config.oauthServer.password,
+    accessTokenTtlSec: config.oauthServer.accessTokenTtlSec,
+    refreshTokenTtlSec: config.oauthServer.refreshTokenTtlSec,
+    staticClient: config.oauthServer.staticClient,
+  });
+  const isAuthorized = (authHeader: string | undefined) =>
+    verifyStaticBearer(authHeader) || inboundOAuth.verifyAccessToken(authHeader);
   const sessions = new Map<
     string,
     { transport: WebStandardStreamableHTTPServerTransport; server: McpServer }
@@ -112,6 +124,10 @@ if (stdioMode) {
     }),
   );
 
+  if (inboundOAuth.enabled) {
+    app.route("/", inboundOAuth.createRoutes());
+  }
+
   app.get("/health", (c) =>
     c.json({
       ok: true,
@@ -122,6 +138,7 @@ if (stdioMode) {
       shellEnv: { ...shellEnvStatus },
       shell: shellRuntime.getStats(),
       jsRepl: jsRepl.getStats(),
+      oauthServerEnabled: inboundOAuth.enabled,
       upstreamMcp: upstreamMcp.status(),
     }),
   );
@@ -157,6 +174,9 @@ if (stdioMode) {
 
   app.all("/mcp", async (c) => {
     if (!isAuthorized(c.req.header("authorization"))) {
+      if (inboundOAuth.enabled) {
+        c.header("WWW-Authenticate", inboundOAuth.getWwwAuthenticateHeader(c));
+      }
       return c.text("Unauthorized", 401);
     }
 
