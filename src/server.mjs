@@ -27,6 +27,11 @@ const HUB_URL =
   (CONNECT_ARG_IDX !== -1 ? process.argv[CONNECT_ARG_IDX + 1] : null) ||
   process.env.HOST_REPL_HUB_URL ||
   null;
+const TRANSPORT_ARG_IDX = process.argv.indexOf("--transport");
+const AGENT_TRANSPORT =
+  (TRANSPORT_ARG_IDX !== -1 ? process.argv[TRANSPORT_ARG_IDX + 1] : null) ||
+  process.env.HOST_REPL_AGENT_TRANSPORT ||
+  "auto";
 const AGENT_MODE = Boolean(HUB_URL);
 
 const startedAt = Date.now();
@@ -78,6 +83,7 @@ if (AGENT_MODE) {
     nodeId: process.env.HOST_REPL_NODE_ID || null,
     router,
     shellRuntime,
+    transport: AGENT_TRANSPORT,
   }).catch((err) => {
     console.error(`[host-repl-agent] fatal: ${err?.message || err}`);
     process.exit(1);
