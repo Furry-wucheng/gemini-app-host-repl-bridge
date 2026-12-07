@@ -249,7 +249,7 @@ export async function handleMcpMessage(msg, { listNodes, dispatchToNode, writeAu
         const errMsg = String(err?.message || err);
         writeAudit?.({
           tool: toolName,
-          node: requestedNode || null,
+          node: requestedNode || listNodes().default_node || null,
           args: summarizeForAudit(toolName, forwardArgs),
           ok: false,
           error: errMsg,

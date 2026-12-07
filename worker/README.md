@@ -4,7 +4,7 @@ Serverless multi-node Hub for `gemini-app-host-repl-bridge`, running on **Cloudf
 
 ## Architecture
 
-- **Zero VPS required**: `HubDurableObject` handles OAuth 2.1 (RFC 9728 / 8414 / 7591 / PKCE S256), MCP Streamable HTTP (`/mcp`), Fleet Dashboard (`/`), and reverse-tunnel agent routing (`/agent/ws`).
+- **Zero VPS required**: `HubDurableObject` handles OAuth 2.1 (RFC 9728 / 8414 / 7591 / PKCE S256), MCP Streamable HTTP (`/mcp`), dashboard (`/`), and reverse-tunnel agent routing (`/agent/ws`).
 - **WebSocket Hibernation**: Agents connect over `/agent/ws` and send `"ping"` every 30s. The Durable Object uses `setWebSocketAutoResponse("ping", "pong")`, so Cloudflare's edge answers keepalives **without waking the DO**, keeping idle Duration usage near zero.
 - **SQLite Persistence**: OAuth clients, tokens, node metadata cache, UI sessions, and recent audit logs are stored in the Durable Object's embedded SQLite database (`ctx.storage.sql`).
 - **Supported node types**:

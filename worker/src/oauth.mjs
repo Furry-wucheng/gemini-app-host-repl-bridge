@@ -1,5 +1,5 @@
+import { pickLang, renderConsentPage, renderMessagePage } from "../../src/ui/templates.ts";
 import {
-  escapeHtml,
   htmlResponse,
   jsonResponse,
   randomUrlSafe,
@@ -10,6 +10,10 @@ import {
 
 const AUTH_CODE_TTL_MS = 5 * 60 * 1000;
 const CSRF_TTL_MS = 10 * 60 * 1000;
+
+function langOf(request) {
+  return pickLang(request.headers.get("accept-language"), request.headers.get("cookie"));
+}
 
 export class WorkerOAuthProvider {
   constructor({ sql, env, writeAudit }) {
@@ -199,7 +203,7 @@ export class WorkerOAuthProvider {
     }
 
     if (pathname === "/oauth/authorize" && request.method === "GET") {
-      return this._handleAuthorizeGet(url);
+      return this._handleAuthorizeGet(request, url);
     }
 
     if (pathname === "/oauth/authorize" && request.method === "POST") {
@@ -304,78 +308,41 @@ export class WorkerOAuthProvider {
     return { client, clientId, redirectUri, codeChallenge, codeChallengeMethod, state, scope, resource };
   }
 
-  _renderConsentPage(v, csrfToken, errorMsg = "") {
-    const disabledNote = !this.password
-      ? `<div class="err">OAUTH_PASSWORD secret is not configured on this Worker. Run <code>wrangler secret put OAUTH_PASSWORD</code>.</div>`
-      : "";
-    return htmlResponse(`<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Authorize MCP Access</title>
-<style>
-  :root { color-scheme: dark; }
-  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#090d16; color:#e5e7eb; font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif; padding:24px; }
-  .card { width:100%; max-width:440px; background:#111827; border:1px solid #1f2937; border-radius:16px; padding:28px; box-shadow:0 20px 50px rgba(0,0,0,.45); }
-  h1 { margin:0 0 8px; font-size:20px; color:#f9fafb; }
-  p { margin:0 0 16px; font-size:14px; color:#9ca3af; line-height:1.5; }
-  .meta { background:#0b1220; border:1px solid #1f2937; border-radius:10px; padding:12px 14px; font-size:13px; margin-bottom:16px; }
-  .meta div { margin:4px 0; word-break:break-all; }
-  .meta span { color:#9ca3af; }
-  .err { background:#3f1519; border:1px solid #7f1d1d; color:#fecaca; padding:10px 12px; border-radius:8px; font-size:13px; margin-bottom:14px; }
-  label { display:block; font-size:13px; color:#d1d5db; margin-bottom:6px; }
-  input[type=password] { width:100%; box-sizing:border-box; padding:10px 12px; border-radius:8px; border:1px solid #374151; background:#0b1220; color:#f9fafb; font-size:14px; margin-bottom:16px; }
-  .actions { display:flex; gap:10px; }
-  button { flex:1; padding:10px 14px; border-radius:8px; border:none; font-size:14px; font-weight:600; cursor:pointer; }
-  .approve { background:#3b82f6; color:#fff; }
-  .approve:hover { background:#2563eb; }
-  .deny { background:#1f2937; color:#d1d5db; }
-  .deny:hover { background:#374151; }
-</style>
-</head>
-<body>
-  <div class="card">
-    <h1>Authorize Host REPL Hub</h1>
-    <p>An MCP client is requesting unsandboxed shell &amp; JS REPL access to your connected remote nodes.</p>
-    <div class="meta">
-      <div><span>Client:</span> ${escapeHtml(v.client.client_name)}</div>
-      <div><span>Scope:</span> ${escapeHtml(v.scope)}</div>
-      <div><span>Redirect:</span> ${escapeHtml(v.redirectUri)}</div>
-    </div>
-    ${disabledNote}
-    ${errorMsg ? `<div class="err">${escapeHtml(errorMsg)}</div>` : ""}
-    <form method="POST" action="/oauth/authorize">
-      <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}" />
-      <input type="hidden" name="client_id" value="${escapeHtml(v.clientId)}" />
-      <input type="hidden" name="redirect_uri" value="${escapeHtml(v.redirectUri)}" />
-      <input type="hidden" name="response_type" value="code" />
-      <input type="hidden" name="code_challenge" value="${escapeHtml(v.codeChallenge)}" />
-      <input type="hidden" name="code_challenge_method" value="${escapeHtml(v.codeChallengeMethod)}" />
-      <input type="hidden" name="state" value="${escapeHtml(v.state)}" />
-      <input type="hidden" name="scope" value="${escapeHtml(v.scope)}" />
-      <input type="hidden" name="resource" value="${escapeHtml(v.resource)}" />
-      <label for="password">Hub Approval Password</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required autofocus />
-      <div class="actions">
-        <button class="deny" type="submit" name="decision" value="deny" formnovalidate>Deny</button>
-        <button class="approve" type="submit" name="decision" value="approve">Approve</button>
-      </div>
-    </form>
-  </div>
-</body>
-</html>`);
+  _consentPage(request, v, csrfToken, error) {
+    return htmlResponse(
+      renderConsentPage({
+        lang: langOf(request),
+        clientName: v.client.client_name,
+        redirectUri: v.redirectUri,
+        fields: {
+          csrf_token: csrfToken,
+          client_id: v.clientId,
+          redirect_uri: v.redirectUri,
+          response_type: "code",
+          code_challenge: v.codeChallenge,
+          code_challenge_method: v.codeChallengeMethod,
+          state: v.state,
+          scope: v.scope,
+          resource: v.resource,
+        },
+        error: this.password ? error : "no_password",
+      })
+    );
   }
 
-  _handleAuthorizeGet(url) {
+  _authErrorPage(request, reason) {
+    return htmlResponse(renderMessagePage({ lang: langOf(request), kind: "auth_error", reason }), 400);
+  }
+
+  _handleAuthorizeGet(request, url) {
     this._pruneExpired();
     const v = this._validateAuthorizeParams(url.searchParams);
     if (v.error) {
-      return htmlResponse(`<h1>Authorization Error</h1><p>${escapeHtml(v.error)}</p>`, 400);
+      return this._authErrorPage(request, v.error);
     }
     const csrfToken = randomUrlSafe(24);
     this.sql.exec("INSERT INTO oauth_csrf (token, expires_at) VALUES (?, ?)", csrfToken, Date.now() + CSRF_TTL_MS);
-    return this._renderConsentPage(v, csrfToken);
+    return this._consentPage(request, v, csrfToken);
   }
 
   async _handleAuthorizePost(request) {
@@ -384,7 +351,7 @@ export class WorkerOAuthProvider {
     const form = new URLSearchParams(raw);
     const v = this._validateAuthorizeParams(form);
     if (v.error) {
-      return htmlResponse(`<h1>Authorization Error</h1><p>${escapeHtml(v.error)}</p>`, 400);
+      return this._authErrorPage(request, v.error);
     }
 
     const csrfToken = form.get("csrf_token") || "";
@@ -392,7 +359,7 @@ export class WorkerOAuthProvider {
     if (csrfRows.length === 0 || Number(csrfRows[0].expires_at) <= Date.now()) {
       const nextCsrf = randomUrlSafe(24);
       this.sql.exec("INSERT INTO oauth_csrf (token, expires_at) VALUES (?, ?)", nextCsrf, Date.now() + CSRF_TTL_MS);
-      return this._renderConsentPage(v, nextCsrf, "Session expired. Please try again.");
+      return this._consentPage(request, v, nextCsrf, "expired");
     }
     this.sql.exec("DELETE FROM oauth_csrf WHERE token = ?", csrfToken);
 
@@ -408,7 +375,7 @@ export class WorkerOAuthProvider {
       const nextCsrf = randomUrlSafe(24);
       this.sql.exec("INSERT INTO oauth_csrf (token, expires_at) VALUES (?, ?)", nextCsrf, Date.now() + CSRF_TTL_MS);
       this.writeAudit?.({ event: "oauth_authorize_denied_bad_password", client_id: v.clientId });
-      return this._renderConsentPage(v, nextCsrf, "Invalid password.");
+      return this._consentPage(request, v, nextCsrf, "wrong");
     }
 
     const code = randomUrlSafe(32);

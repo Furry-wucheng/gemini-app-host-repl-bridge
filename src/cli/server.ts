@@ -18,6 +18,8 @@ import { JsReplRuntime } from "../runtime/js-repl.js";
 import { ShellRuntime } from "../runtime/shell.js";
 import { hydrateProcessEnvFromUserShell, type ShellEnvStatus } from "../runtime/shell-env.js";
 import { FleetDashboardUI } from "../ui/dashboard.js";
+import { langOf } from "../ui/request-lang.js";
+import { renderMessagePage } from "../ui/templates.js";
 
 const config = loadConfig();
 const stdioMode = process.argv.includes("--stdio");
@@ -181,31 +183,24 @@ if (stdioMode) {
   );
 
   app.get("/oauth/callback", async (c) => {
+    const lang = langOf(c);
+    const failed = (reason: string) =>
+      c.html(renderMessagePage({ lang, kind: "callback_failed", reason }), 400);
+
     const error = c.req.query("error");
     if (error) {
-      const desc = c.req.query("error_description") || error;
-      return c.html(
-        `<!doctype html><html><body><h2>OAuth Authorization Failed</h2><p>${desc.replace(/[<>&"]/g, "")}</p></body></html>`,
-        400,
-      );
+      return failed(c.req.query("error_description") || error);
     }
     const code = c.req.query("code");
     const state = c.req.query("state");
     if (!code || !state) {
-      return c.text("Missing OAuth code or state parameter", 400);
+      return failed("Missing OAuth code or state parameter");
     }
     try {
       const { serverName } = await upstreamMcp.handleOAuthCallback(code, state);
-      const safeName = serverName.replace(/[<>&"]/g, "");
-      return c.html(
-        `<!doctype html><html><body><h2>Authorization Complete</h2><p>MCP server <strong>${safeName}</strong> is now authorized. You can close this tab and retry in Gemini.</p></body></html>`,
-      );
+      return c.html(renderMessagePage({ lang, kind: "callback_ok", name: serverName }));
     } catch (err) {
-      const msg = (err instanceof Error ? err.message : String(err)).replace(/[<>&"]/g, "");
-      return c.html(
-        `<!doctype html><html><body><h2>OAuth Callback Error</h2><p>${msg}</p></body></html>`,
-        400,
-      );
+      return failed(err instanceof Error ? err.message : String(err));
     }
   });
 
@@ -310,7 +305,7 @@ if (stdioMode) {
         const origin =
           inboundOAuth.getPublicUrl() ||
           `http://${config.host === "0.0.0.0" ? "127.0.0.1" : config.host}:${info.port}`;
-        console.log(`[host-repl-mcp] Fleet Dashboard UI enabled: ${origin}/`);
+        console.log(`[host-repl-mcp] Dashboard: ${origin}/`);
       }
     },
   );
