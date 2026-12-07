@@ -5,3 +5,5 @@ node_modules/
 token
 dist/
 android/magisk-module/bin/host-repl-agent
+.wrangler/
+.dev.vars

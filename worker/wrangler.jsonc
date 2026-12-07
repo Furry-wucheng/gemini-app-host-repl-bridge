@@ -1,0 +1,36 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "host-repl-hub",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-10-01",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "HUB_DO",
+        "class_name": "HubDurableObject"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "HubDurableObject"
+      ]
+    }
+  ],
+  "vars": {
+    "OAUTH_ENABLED": "1",
+    "OAUTH_TOKEN_TTL": "3600",
+    "OAUTH_REFRESH_TTL": "2592000"
+  }
+  // Configure secrets via `wrangler secret put`:
+  //   OAUTH_PASSWORD    - Required when OAUTH_ENABLED=1 (password for OAuth consent & Dashboard login)
+  //   NODES_CONFIG      - JSON string matching nodes.json schema (supports "agent" and "http" nodes)
+  //   HOST_REPL_TOKEN   - Optional static Bearer token for direct /mcp clients
+  //   PUBLIC_URL        - Optional canonical public URL (defaults to request origin)
+  //
+  // Single-node shortcut (alternative to NODES_CONFIG):
+  //   NODE_ID           - e.g. "mac"
+  //   NODE_TOKEN        - random secret token for that agent
+}

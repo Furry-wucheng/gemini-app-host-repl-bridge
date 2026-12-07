@@ -1,0 +1,12 @@
+{
+  "name": "gemini-host-repl-cf-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloudflare Workers + Durable Objects serverless Hub for gemini-app-host-repl-bridge",
+  "type": "module",
+  "scripts": {
+    "dev": "npx wrangler dev",
+    "deploy": "npx wrangler deploy",
+    "tail": "npx wrangler tail"
+  }
+}
