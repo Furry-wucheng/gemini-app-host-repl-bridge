@@ -187,9 +187,20 @@ describe("host-repl-mcp end-to-end", () => {
     expect(res.status).toBe(401);
   });
 
-  it("exposes all 8 expected MCP tools", async () => {
+  it("exposes all 8 expected MCP tools with explicit session_id requirements", async () => {
     const toolsResp = await client.request("tools/list");
-    const tools = (toolsResp.result as { tools: Array<{ name: string }> }).tools;
+    const tools = (
+      toolsResp.result as {
+        tools: Array<{
+          name: string;
+          description?: string;
+          inputSchema?: {
+            required?: string[];
+            properties?: Record<string, { description?: string }>;
+          };
+        }>;
+      }
+    ).tools;
     const names = tools.map((t) => t.name);
     expect(names).toEqual(
       expect.arrayContaining([
@@ -203,6 +214,30 @@ describe("host-repl-mcp end-to-end", () => {
         "host_status",
       ]),
     );
+
+    const byName = new Map(tools.map((t) => [t.name, t]));
+    for (const requiredTool of ["js_eval", "js_reset", "shell_session_reset"]) {
+      expect(byName.get(requiredTool)?.inputSchema?.required).toContain("session_id");
+    }
+    for (const tool of tools) {
+      const sidDesc = tool.inputSchema?.properties?.session_id?.description;
+      if (sidDesc) {
+        expect(sidDesc.toLowerCase()).not.toContain("default");
+      }
+    }
+  });
+
+  it("rejects js_eval, js_reset, and shell_session_reset when session_id is missing", async () => {
+    for (const [name, args] of [
+      ["js_eval", { code: "1 + 1" }],
+      ["js_reset", {}],
+      ["shell_session_reset", {}],
+    ] as const) {
+      const resp = await client.request("tools/call", { name, arguments: args });
+      const hasError =
+        Boolean(resp.error) || Boolean((resp.result as { isError?: boolean } | undefined)?.isError);
+      expect(hasError).toBe(true);
+    }
   });
 
   it("inherits interactive shell env & PATH into both shell_exec and js_eval", async () => {

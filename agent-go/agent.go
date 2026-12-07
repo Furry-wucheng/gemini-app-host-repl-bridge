@@ -189,7 +189,7 @@ func (a *AgentClient) dispatchTool(tool string, args map[string]any) *mcpResult 
 			}
 		}
 	case "shell_session_reset":
-		payload = a.rt.ResetSession(strArg(args, "session_id"))
+		payload, err = a.rt.ResetSession(strArg(args, "session_id"))
 	case "shell_bg_start":
 		payload, err = a.rt.StartBackground(args)
 	case "shell_bg_status":

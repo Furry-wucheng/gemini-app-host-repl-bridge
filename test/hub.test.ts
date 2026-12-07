@@ -137,7 +137,10 @@ describe("Multi-node Hub (NodeRegistry)", () => {
     expect(onlineNode?.platform).toBe(process.platform);
 
     // Dispatch js_eval to the agent
-    const evalRes = await registry.dispatch("worker-1", "js_eval", { code: "21 * 2" });
+    const evalRes = await registry.dispatch("worker-1", "js_eval", {
+      session_id: "hub-worker-1",
+      code: "21 * 2",
+    });
     expect(evalRes.isError).toBe(false);
     const parsed = JSON.parse((evalRes.content[0] as { text: string }).text);
     expect(parsed.ok).toBe(true);
@@ -221,6 +224,7 @@ describe("Multi-node Hub (NodeRegistry)", () => {
     expect(probe?.online).toBe(true);
 
     const res = await registry.dispatch("remote-http", "js_eval", {
+      session_id: "hub-http-1",
       code: "'from-http-' + (3 + 4)",
     });
     expect(res.isError).toBe(false);

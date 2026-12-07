@@ -7,7 +7,7 @@ const BASE_TOOLS = [
   {
     name: "shell_exec",
     description:
-      "Execute an unsandboxed shell command directly on the target host machine. Args: { node?, command (required), cwd?, env?, session_id?, timeout_ms?, shell?, login?, max_output_bytes? }. Prefer passing cwd (or session_id to persist cwd/env across calls) instead of prefixing commands with cd.",
+      "Execute an unsandboxed shell command directly on the target host machine. Args: { node?, command (required), cwd?, env?, session_id?, timeout_ms?, shell?, login?, max_output_bytes? }. Prefer passing cwd (or a unique session_id to persist cwd/env across calls) instead of prefixing commands with cd.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -24,7 +24,11 @@ const BASE_TOOLS = [
           additionalProperties: { type: "string" },
           description: "Optional environment variables to merge into the command environment.",
         },
-        session_id: { type: "string", description: "Optional session name (e.g. 'default') to persist cwd and env across calls." },
+        session_id: {
+          type: "string",
+          minLength: 1,
+          description: "Optional identifiable session ID (unique to this task or agent) to persist cwd and env across calls. Omit for a stateless command.",
+        },
         timeout_ms: { type: "integer", description: "Execution timeout in milliseconds (default 30000, max 600000)." },
         shell: { type: "string", description: "Optional shell binary path." },
         login: { type: "boolean", description: "Whether to run as a login shell (-lc)." },
@@ -35,13 +39,14 @@ const BASE_TOOLS = [
   },
   {
     name: "shell_session_reset",
-    description: "Reset a stateful shell session's saved working directory and environment variables. Args: { node?, session_id? }.",
+    description: "Reset a stateful shell session's saved working directory and environment variables. Args: { node?, session_id (required) }.",
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: "object",
       properties: {
-        session_id: { type: "string", description: "Session ID to reset (default 'default'; use '*' for all sessions)." },
+        session_id: { type: "string", minLength: 1, description: "Session ID to reset (use '*' to clear all sessions)." },
       },
+      required: ["session_id"],
     },
   },
   {
@@ -95,23 +100,28 @@ const BASE_TOOLS = [
       type: "object",
       properties: {
         code: { type: "string", description: "JavaScript code to evaluate." },
-        session_id: { type: "string", description: "Persistent REPL session ID (default 'default')." },
+        session_id: {
+          type: "string",
+          minLength: 1,
+          description: "Required identifiable REPL session ID (unique to this task or agent). Agents using the same session_id share the same VM context.",
+        },
         cwd: { type: "string", description: "Optional working directory (supports ~)." },
         timeout_ms: { type: "integer", description: "Evaluation timeout in milliseconds (default 30000, max 600000)." },
         max_output_bytes: { type: "integer", description: "Max bytes returned for result and console output each (default 65536)." },
       },
-      required: ["code"],
+      required: ["code", "session_id"],
     },
   },
   {
     name: "js_reset",
-    description: "Clear and recreate a persistent JS REPL session context on the target host.",
+    description: "Clear and recreate a persistent JS REPL session context on the target host. Args: { node?, session_id (required) }.",
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: "object",
       properties: {
-        session_id: { type: "string", description: "JS REPL session ID to reset (default 'default'; use '*' for all sessions)." },
+        session_id: { type: "string", minLength: 1, description: "JS REPL session ID to reset (use '*' to clear all sessions)." },
       },
+      required: ["session_id"],
     },
   },
   {
@@ -178,7 +188,7 @@ export function summarizeForAudit(name, args) {
   if (name === "js_eval") {
     return {
       code: String(args.code || "").slice(0, 300),
-      session_id: args.session_id || "default",
+      session_id: args.session_id || null,
       cwd: args.cwd || null,
     };
   }

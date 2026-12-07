@@ -594,9 +594,10 @@ func (r *ShellRuntime) Exec(args map[string]any) (map[string]any, error) {
 	}, nil
 }
 
-func (r *ShellRuntime) ResetSession(sessionID string) map[string]any {
+func (r *ShellRuntime) ResetSession(sessionID string) (map[string]any, error) {
+	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		sessionID = "default"
+		return nil, errors.New("Parameter 'session_id' must be a non-empty string.")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -607,7 +608,7 @@ func (r *ShellRuntime) ResetSession(sessionID string) map[string]any {
 			"ok":            true,
 			"cleared":       "*",
 			"cleared_count": count,
-		}
+		}, nil
 	}
 	_, existed := r.sessions[sessionID]
 	delete(r.sessions, sessionID)
@@ -615,7 +616,7 @@ func (r *ShellRuntime) ResetSession(sessionID string) map[string]any {
 		"ok":      true,
 		"cleared": sessionID,
 		"existed": existed,
-	}
+	}, nil
 }
 
 func (r *ShellRuntime) StartBackground(args map[string]any) (map[string]any, error) {

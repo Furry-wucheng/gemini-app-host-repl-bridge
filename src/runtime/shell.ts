@@ -256,7 +256,10 @@ export class ShellRuntime {
     return session;
   }
 
-  resetSession(sessionId = "default") {
+  resetSession(sessionId: string) {
+    if (typeof sessionId !== "string" || !sessionId.trim()) {
+      throw new Error("Parameter 'session_id' must be a non-empty string.");
+    }
     if (sessionId === "*") {
       const count = this.sessions.size;
       this.sessions.clear();

@@ -41,7 +41,7 @@ Host REPL Bridge exposes 8 core MCP tools. Hub mode adds `list_nodes` and `read_
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `code` | `string` (required) | The REPL evaluates this JavaScript code. |
-| `session_id` | `string` | The server persists variables under this session ID (default `"default"`). |
+| `session_id` | `string` (required) | The server persists variables under this identifiable session ID. Agents sharing a `session_id` share the same VM context. |
 | `cwd` | `string` | The REPL sets `process.cwd()` and relative `require()` paths to this directory. |
 | `timeout_ms` | `number` | The server aborts evaluation after this duration (default `30000`, max `600000`). |
 | `max_output_bytes` | `number` | The server caps result and console output at this byte limit each (default `65536`). |

@@ -40,7 +40,7 @@ function summarizeForAudit(name: string, args: Record<string, unknown>): Record<
     return {
       node: args.node ?? null,
       code: String(args.code ?? "").slice(0, 300),
-      session_id: args.session_id ?? "default",
+      session_id: args.session_id ?? null,
       cwd: args.cwd ?? null,
     };
   }
@@ -94,8 +94,7 @@ export function createLocalToolExecutor(
           break;
         }
         case "shell_session_reset": {
-          const sid =
-            typeof args.session_id === "string" && args.session_id ? args.session_id : "default";
+          const sid = typeof args.session_id === "string" ? args.session_id : "";
           payload = shellRuntime.resetSession(sid);
           break;
         }
@@ -304,7 +303,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     "shell_exec",
     {
       description:
-        "Execute an unsandboxed shell command directly on the host machine (outside the client sandbox). On Windows, PowerShell runs via UTF-8 -EncodedCommand automatically. Args: { command (required), cwd?, env?, session_id?, timeout_ms?, shell?, login?, max_output_bytes? }. Prefer passing cwd (or session_id to persist cwd/env across calls) instead of prefixing commands with cd.",
+        "Execute an unsandboxed shell command directly on the host machine (outside the client sandbox). On Windows, PowerShell runs via UTF-8 -EncodedCommand automatically. Args: { command (required), cwd?, env?, session_id?, timeout_ms?, shell?, login?, max_output_bytes? }. Prefer passing cwd (or a unique session_id to persist cwd/env across calls) instead of prefixing commands with cd.",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -325,8 +324,11 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           .describe("Optional environment variables to merge into the command environment."),
         session_id: z
           .string()
+          .min(1)
           .optional()
-          .describe("Optional session name (e.g. 'default') to persist cwd and env across calls."),
+          .describe(
+            "Optional identifiable session ID (unique to this task or agent) to persist cwd and env across calls. Omit for a stateless command.",
+          ),
         timeout_ms: z
           .number()
           .int()
@@ -356,7 +358,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     "shell_session_reset",
     {
       description:
-        "Reset a stateful shell session's saved working directory and environment variables. Args: { session_id? } (default 'default'; pass '*' to clear all sessions).",
+        "Reset a stateful shell session's saved working directory and environment variables. Args: { session_id (required) } (pass '*' to clear all sessions).",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -366,8 +368,8 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
       inputSchema: withNodeParam({
         session_id: z
           .string()
-          .optional()
-          .describe("Session ID to reset (default 'default'; use '*' for all sessions)."),
+          .min(1)
+          .describe("Session ID to reset (use '*' to clear all sessions)."),
       }),
     },
     (args) => executeTool("shell_session_reset", args),
@@ -457,7 +459,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     {
       description:
         "Evaluate JavaScript in a persistent unsandboxed Node.js REPL session (vm.Context) with full Node built-ins (require, dynamic import, fetch, fs, child_process), top-level await, console capture, and integrated upstream MCP servers via global `mcp`. " +
-        "Args: { code (required), session_id?, cwd?, timeout_ms?, max_output_bytes? }. " +
+        "Args: { code (required), session_id (required), cwd?, timeout_ms?, max_output_bytes? }. " +
         "Upstream MCP API inside js_eval: " +
         "(1) Discover: `mcp.status()`, `await mcp.search(query?)`, `await mcp.describe(server, tool?)` (returns compact TS signatures; lazy-connected & cached). " +
         "(2) Call: `await mcp.<server>.<tool>(args, opts?)` (hyphens/dots sanitized to `_`) or `await mcp.call(server, rawTool, args, opts?)`; auto-unwraps `structuredContent` or JSON text (raw MCP result on `.$raw`; pass `{ raw: true, throwOnError: false }` to override; throws on `isError: true` by default). " +
@@ -475,8 +477,10 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
         code: z.string().describe("JavaScript code to evaluate."),
         session_id: z
           .string()
-          .optional()
-          .describe("Persistent REPL session ID (default 'default')."),
+          .min(1)
+          .describe(
+            "Required identifiable REPL session ID (unique to this task or agent). Agents using the same session_id share the same VM context.",
+          ),
         cwd: z
           .string()
           .optional()
@@ -502,7 +506,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     "js_reset",
     {
       description:
-        "Clear and recreate a persistent JS REPL session context. Args: { session_id? } (default 'default'; pass '*' to clear all JS sessions).",
+        "Clear and recreate a persistent JS REPL session context. Args: { session_id (required) } (pass '*' to clear all JS sessions).",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -512,8 +516,8 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
       inputSchema: withNodeParam({
         session_id: z
           .string()
-          .optional()
-          .describe("JS REPL session ID to reset (default 'default'; use '*' for all sessions)."),
+          .min(1)
+          .describe("JS REPL session ID to reset (use '*' to clear all sessions)."),
       }),
     },
     (args) => executeTool("js_reset", args),
