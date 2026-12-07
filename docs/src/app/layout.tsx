@@ -8,7 +8,7 @@ export const metadata: Metadata = {
     template: "%s | Host REPL Bridge",
   },
   description:
-    "Cross-platform MCP bridge for unsandboxed host shell, persistent Node.js REPL with upstream MCP tools, OAuth 2.1, and multi-node Hub orchestration.",
+    "Host REPL Bridge turns Gemini app from a chat client into an all-purpose coding agent across your local and remote machines.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

@@ -5,7 +5,7 @@ const copy = {
   en: {
     title: "Host REPL Bridge",
     subtitle:
-      "Host REPL Bridge gives AI assistants direct host shell access, a persistent Node.js REPL, and multi-device control.",
+      "Host REPL Bridge turns Gemini app from a chat client into an all-purpose coding agent. Gemini runs real shell commands, edits codebases, executes Node.js scripts, and controls your machines.",
     primaryCta: "Read Docs",
     secondaryCta: "Install",
     features: [
@@ -13,7 +13,7 @@ const copy = {
         icon: Terminal,
         title: "Host Shell & Node.js REPL",
         description:
-          "Assistants run host shell commands, manage background jobs, and execute stateful JavaScript.",
+          "Gemini runs builds, tests, git commands, background servers, and persistent JavaScript with inline image viewing.",
         href: "/en/docs/tools",
       },
       {
@@ -56,7 +56,7 @@ const copy = {
   zh: {
     title: "Host REPL Bridge",
     subtitle:
-      "Host REPL Bridge 为 AI 助手提供宿主机 Shell、持久化 Node.js REPL 和多设备控制能力。",
+      "Host REPL Bridge 将 Gemini app 从聊天工具变成全能 Coding Agent。Gemini 在你的真实机器上执行 Shell 命令、修改代码库、运行 Node.js 脚本并控制多台设备。",
     primaryCta: "阅读文档",
     secondaryCta: "开始安装",
     features: [
@@ -64,7 +64,7 @@ const copy = {
         icon: Terminal,
         title: "宿主机 Shell 与 Node.js REPL",
         description:
-          "AI 助手在宿主机上执行 Shell 命令、管理后台任务并运行持久化 JavaScript。",
+          "Gemini 执行构建、测试、Git 命令、后台服务和持久化 JavaScript，并在单轮调用中查看图片。",
         href: "/zh/docs/tools",
       },
       {
