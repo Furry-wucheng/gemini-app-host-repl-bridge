@@ -100,12 +100,15 @@ addresses, nothing else. Three sizes do most of the work: 22px titles, 15px body
 
 ## Layout
 
-- One column, 71rem wide at most, with gutters of 1rem to 4.5rem.
-- The desk is an index and the activity list is the content, so the desk takes two shelves at most and
-  never scrolls sideways. The script scales the drawings (`--u`) to take as few as possible.
-- Machines that need more than two shelves get one (two on a phone), with a cabinet at its end. The
-  machines used last stand on the desk; the rest are in the cabinet. How many fit depends on the width,
-  not on a fixed number: on a 1280px window the cabinet appears at the fifteenth machine.
+- One column, 71rem wide at most for text and activity, with gutters of 1rem to 4.5rem. On wider
+  viewports the desk expands in steps (84rem at 90rem+, 96rem at 115rem+) so larger fleets use the
+  available horizontal room without shrinking drawings into a single cramped row.
+- The desk adapts its maximum shelf count to viewport height (2 shelves by default, 3 at 860px+, 4
+  at 1180px+; capped at 2 on phones) and never scrolls sideways. Each shelf count has its own minimum
+  and maximum drawing scale (`--u`) so machines wrap to the next shelf before becoming tiny.
+- When a fleet still exceeds the available shelves, the desk keeps its full shelf budget with a
+  cabinet in the last slot instead of collapsing back to one shelf. The machines used last stand on
+  the desk; the rest are in the cabinet.
 - A lamp and a plant keep a desk with three machines or fewer company.
 - Below 48rem a record becomes two lines, the command first. Everything works at 320px.
 
