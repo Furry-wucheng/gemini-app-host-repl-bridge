@@ -160,4 +160,63 @@ describe("InboundOAuthServer (OAuth 2.1)", () => {
     expect(revRes.status).toBe(200);
     expect(oauth.verifyAccessToken(`Bearer ${refreshed.access_token}`)).toBe(false);
   });
+
+  it("loads legacy array-formatted oauth-state.json (clients, accessTokens, refreshTokens)", async () => {
+    const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), "host-repl-oauth-legacy-"));
+    try {
+      const future = Date.now() + 3600_000;
+      fs.writeFileSync(
+        path.join(legacyDir, "oauth-state.json"),
+        JSON.stringify({
+          clients: [
+            {
+              client_id: "mcp_legacy_client",
+              client_secret: null,
+              client_name: "Legacy Client",
+              redirect_uris: ["https://oauth-redirect.googleusercontent.com/r/test"],
+              token_endpoint_auth_method: "none",
+              grant_types: ["authorization_code", "refresh_token"],
+              response_types: ["code"],
+              created_at: Date.now(),
+            },
+          ],
+          accessTokens: [
+            {
+              token: "legacy_access_tok",
+              clientId: "mcp_legacy_client",
+              scope: "mcp:tools",
+              expiresAt: future,
+            },
+          ],
+          refreshTokens: [
+            {
+              token: "legacy_refresh_tok",
+              clientId: "mcp_legacy_client",
+              scope: "mcp:tools",
+              expiresAt: future,
+            },
+          ],
+        }),
+      );
+
+      const oauth = new InboundOAuthServer({
+        enabled: true,
+        stateDir: legacyDir,
+        password: "secret",
+        publicUrl: "https://mcp.example.com",
+      });
+      expect(oauth.verifyAccessToken("Bearer legacy_access_tok")).toBe(true);
+
+      const app = oauth.createRoutes();
+
+      const authRes = await app.request(
+        "https://mcp.example.com/oauth/authorize?response_type=code&client_id=mcp_legacy_client&redirect_uri=https://oauth-redirect.googleusercontent.com/r/test&code_challenge=abc123&code_challenge_method=S256",
+      );
+      expect(authRes.status).toBe(200);
+      const html = await authRes.text();
+      expect(html).not.toContain("Unknown client_id");
+    } finally {
+      fs.rmSync(legacyDir, { recursive: true, force: true });
+    }
+  });
 });
