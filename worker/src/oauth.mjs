@@ -16,10 +16,13 @@ function langOf(request) {
 }
 
 export class WorkerOAuthProvider {
-  constructor({ sql, env, writeAudit }) {
+  constructor({ sql, env, writeAudit, externalIdp = null, getBrowserSession = null }) {
     this.sql = sql;
     this.env = env;
     this.writeAudit = writeAudit;
+    this.externalIdp = externalIdp;
+    this.getBrowserSession = getBrowserSession;
+    this.allowPassword = Boolean(env.OAUTH_PASSWORD || !this.externalIdp?.enabled);
     this.enabled = env.OAUTH_ENABLED !== "0";
     this.publicUrl = env.PUBLIC_URL ? String(env.PUBLIC_URL).replace(/\/+$/, "") : null;
     this.accessTtlSec = Math.max(60, Number(env.OAUTH_TOKEN_TTL || 3600));
@@ -308,7 +311,12 @@ export class WorkerOAuthProvider {
     return { client, clientId, redirectUri, codeChallenge, codeChallengeMethod, state, scope, resource };
   }
 
-  _consentPage(request, v, csrfToken, error) {
+  _consentPage(request, v, csrfToken, error, session = { authenticated: false }, returnTo = "/") {
+    const userLabel = session.authenticated
+      ? session.user?.email || session.user?.name || session.user?.username || session.user?.sub || "SSO"
+      : undefined;
+    const effectiveError =
+      !this.password && !this.externalIdp?.enabled ? "no_password" : error;
     return htmlResponse(
       renderConsentPage({
         lang: langOf(request),
@@ -325,7 +333,11 @@ export class WorkerOAuthProvider {
           scope: v.scope,
           resource: v.resource,
         },
-        error: this.password ? error : "no_password",
+        error: effectiveError,
+        idpName: this.externalIdp?.enabled ? this.externalIdp.displayName : undefined,
+        allowPassword: this.allowPassword,
+        authenticatedUser: userLabel,
+        returnTo,
       })
     );
   }
@@ -334,15 +346,23 @@ export class WorkerOAuthProvider {
     return htmlResponse(renderMessagePage({ lang: langOf(request), kind: "auth_error", reason }), 400);
   }
 
-  _handleAuthorizeGet(request, url) {
+  async _handleAuthorizeGet(request, url) {
     this._pruneExpired();
     const v = this._validateAuthorizeParams(url.searchParams);
     if (v.error) {
       return this._authErrorPage(request, v.error);
     }
+    const returnTo = `${url.pathname}${url.search}`;
+    const session = this.getBrowserSession ? await this.getBrowserSession(request) : { authenticated: false };
+    if (!session.authenticated && !this.allowPassword && this.externalIdp?.enabled) {
+      return Response.redirect(
+        new URL(`/auth/idp/login?return_to=${encodeURIComponent(returnTo)}`, url).toString(),
+        302
+      );
+    }
     const csrfToken = randomUrlSafe(24);
     this.sql.exec("INSERT INTO oauth_csrf (token, expires_at) VALUES (?, ?)", csrfToken, Date.now() + CSRF_TTL_MS);
-    return this._consentPage(request, v, csrfToken);
+    return this._consentPage(request, v, csrfToken, undefined, session, returnTo);
   }
 
   async _handleAuthorizePost(request) {
@@ -370,12 +390,15 @@ export class WorkerOAuthProvider {
       return Response.redirect(redirect.toString(), 302);
     }
 
-    const submittedPassword = form.get("password") || "";
-    if (!this.password || !timingSafeEqualStr(submittedPassword, this.password)) {
-      const nextCsrf = randomUrlSafe(24);
-      this.sql.exec("INSERT INTO oauth_csrf (token, expires_at) VALUES (?, ?)", nextCsrf, Date.now() + CSRF_TTL_MS);
-      this.writeAudit?.({ event: "oauth_authorize_denied_bad_password", client_id: v.clientId });
-      return this._consentPage(request, v, nextCsrf, "wrong");
+    const session = this.getBrowserSession ? await this.getBrowserSession(request) : { authenticated: false };
+    if (!session.authenticated) {
+      const submittedPassword = form.get("password") || "";
+      if (!this.allowPassword || !this.password || !timingSafeEqualStr(submittedPassword, this.password)) {
+        const nextCsrf = randomUrlSafe(24);
+        this.sql.exec("INSERT INTO oauth_csrf (token, expires_at) VALUES (?, ?)", nextCsrf, Date.now() + CSRF_TTL_MS);
+        this.writeAudit?.({ event: "oauth_authorize_denied_bad_password", client_id: v.clientId });
+        return this._consentPage(request, v, nextCsrf, this.allowPassword ? "wrong" : "sso_required", session);
+      }
     }
 
     const code = randomUrlSafe(32);

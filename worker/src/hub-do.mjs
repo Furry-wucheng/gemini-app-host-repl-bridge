@@ -1,4 +1,5 @@
 import { WorkerDashboardUI } from "./dashboard.mjs";
+import { WorkerExternalIdp } from "./idp.mjs";
 import { handleMcpMessage } from "./mcp-tools.mjs";
 import { WorkerOAuthProvider } from "./oauth.mjs";
 import {
@@ -37,15 +38,25 @@ export class HubCore {
 
     this.staticToken = env.HOST_REPL_TOKEN ? String(env.HOST_REPL_TOKEN).trim() : "";
 
+    this.idp = new WorkerExternalIdp({
+      sql: this.sql,
+      env,
+      issueSession: (url, user) => this.dashboard.issueSessionCookie(url, user),
+      renderError: (req, msg, status) => this.dashboard.renderLoginError(req, msg, status),
+    });
+
     this.oauth = new WorkerOAuthProvider({
       sql: this.sql,
       env,
       writeAudit: (entry) => this.writeAudit(entry),
+      externalIdp: this.idp,
+      getBrowserSession: (req) => this.dashboard.getSession(req),
     });
 
     this.dashboard = new WorkerDashboardUI({
       sql: this.sql,
       env,
+      externalIdp: this.idp,
       isBearerAuthorized: (req) => this.isAuthorized(req),
       getFleetData: (node) => {
         const listed = this.listNodes();
@@ -714,6 +725,9 @@ export class HubCore {
     if (pathname === "/agent/ws" && request.method === "GET") {
       return this._handleAgentWsUpgrade(request);
     }
+
+    const idpResp = await this.idp.handleRequest(request, url);
+    if (idpResp) return idpResp;
 
     const oauthResp = await this.oauth.handleRequest(request, url);
     if (oauthResp) return oauthResp;

@@ -130,6 +130,10 @@ export const MESSAGES = {
     zh: "Hub 重新读取了机器列表。",
   },
   event_ui_login_succeeded: { en: "Someone signed in to these pages.", zh: "有人登录了管理页面。" },
+  event_ui_idp_login_succeeded: {
+    en: "Someone signed in via SSO.",
+    zh: "有人通过第三方认证登录了管理页面。",
+  },
   event_ui_login_failed: {
     en: "Someone entered a wrong password on the sign-in page.",
     zh: "有人在登录页面输入了错误的密码。",
@@ -155,6 +159,20 @@ export const MESSAGES = {
     zh: "一个应用刷新了访问令牌。",
   },
   login_title: { en: "Sign in", zh: "登录" },
+  login_sso_button: { en: "Sign in with {name}", zh: "使用 {name} 登录" },
+  login_hint_idp: {
+    en: "Sign in with {name} to open the hub.",
+    zh: "使用 {name} 登录以打开 Hub。",
+  },
+  login_hint_hybrid: {
+    en: "Sign in with {name}, or enter the approval password.",
+    zh: "使用 {name} 登录，或输入审批密码。",
+  },
+  login_or_password: { en: "or use password", zh: "或使用密码" },
+  login_password_disabled: {
+    en: "Password sign-in is turned off. Sign in with {name}.",
+    zh: "密码登录已关闭，请使用 {name} 登录。",
+  },
   login_hint_password: {
     en: "Enter the approval password chosen when the hub was set up.",
     zh: "输入配置 Hub 时设置的审批密码。",
@@ -182,6 +200,12 @@ export const MESSAGES = {
     zh: "这个名称由应用自行填写，未经验证。仅在你本人发起此请求时才允许访问。",
   },
   consent_redirect: { en: "Redirect address", zh: "跳转地址" },
+  consent_signed_in_as: { en: "Signed in as", zh: "当前登录账号" },
+  consent_sso_button: { en: "Sign in with {name} to approve", zh: "使用 {name} 登录后批准" },
+  consent_sso_required: {
+    en: "Sign in with {name} before allowing access.",
+    zh: "允许访问前请先使用 {name} 登录。",
+  },
   consent_password: { en: "Approval password", zh: "审批密码" },
   consent_allow: { en: "Allow access", zh: "允许访问" },
   consent_deny: { en: "Deny", zh: "拒绝" },

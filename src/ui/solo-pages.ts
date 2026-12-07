@@ -37,37 +37,71 @@ function alertBlock(message: string): string {
 
 export interface LoginPageOptions {
   lang?: Lang;
-  error?: "wrong" | "not_configured";
+  error?: "wrong" | "not_configured" | "password_disabled";
+  /** Free-form error message (e.g. from external IdP callback). */
+  errorMessage?: string;
   /** With inbound OAuth on, people sign in with its approval password instead of the token. */
   oauthEnabled?: boolean;
+  /** External OAuth 2.0 / OIDC provider display name (e.g. "auth.imyan.ren"). */
+  idpName?: string;
+  /** Whether the local password/token form is shown. Defaults to true. */
+  allowPassword?: boolean;
 }
 
 export function renderLoginPage({
   lang = "en",
   error,
+  errorMessage,
   oauthEnabled = false,
+  idpName,
+  allowPassword = true,
 }: LoginPageOptions = {}): string {
   const t = translator(lang);
   const kind = oauthEnabled ? "password" : "token";
+  const hasIdp = Boolean(idpName);
+  const safeIdpName = idpName ? escapeHtml(idpName) : "";
+  const hint =
+    hasIdp && !allowPassword
+      ? t("login_hint_idp", { name: safeIdpName })
+      : hasIdp
+        ? t("login_hint_hybrid", { name: safeIdpName })
+        : t(`login_hint_${kind}`);
+  const errText = errorMessage
+    ? escapeHtml(errorMessage)
+    : error === "password_disabled"
+      ? t("login_password_disabled", { name: safeIdpName || "SSO" })
+      : error
+        ? t(`login_${error}`)
+        : "";
+  const ssoBlock = hasIdp
+    ? `<div class="acts"><a class="btn fill" href="/auth/idp/login?return_to=%2F">${t("login_sso_button", { name: safeIdpName })}</a></div>`
+    : "";
+  const sepBlock =
+    hasIdp && allowPassword ? `<div class="sep"><span>${t("login_or_password")}</span></div>` : "";
   const toggle = `var i=document.getElementById('password'),h=i.type==='password';i.type=h?'text':'password';this.textContent=h?this.dataset.hide:this.dataset.show`;
+  const formBlock = allowPassword
+    ? `<form method="post" action="/login">
+  <div class="field">
+    <label for="password">${t(`login_label_${kind}`)}</label>
+    <div class="pw">
+      <input class="input" id="password" name="password" type="password" autocomplete="current-password" aria-describedby="hint" enterkeyhint="go" spellcheck="false" autocapitalize="off" required${hasIdp ? "" : " autofocus"}>
+      <button type="button" class="btn bare" data-show="${t("show_password")}" data-hide="${t("hide_password")}" onclick="${toggle}">${t("show_password")}</button>
+    </div>
+  </div>
+  <div class="acts"><button class="btn${hasIdp ? "" : " fill"}">${t("login_title")}</button></div>
+</form>`
+    : "";
   return soloPage({
     lang,
     title: t("login_title"),
     device: "laptop",
     corner: languageButton(lang, "btn onwall", "/login"),
     content: `<h1>${t("login_title")}</h1>
-<p id="hint">${t(`login_hint_${kind}`)}</p>
-${error ? alertBlock(t(`login_${error}`)) : ""}
-<form method="post" action="/login">
-  <div class="field">
-    <label for="password">${t(`login_label_${kind}`)}</label>
-    <div class="pw">
-      <input class="input" id="password" name="password" type="password" autocomplete="current-password" aria-describedby="hint" enterkeyhint="go" spellcheck="false" autocapitalize="off" required autofocus>
-      <button type="button" class="btn bare" data-show="${t("show_password")}" data-hide="${t("hide_password")}" onclick="${toggle}">${t("show_password")}</button>
-    </div>
-  </div>
-  <div class="acts"><button class="btn fill">${t("login_title")}</button></div>
-</form>
+<p id="hint">${hint}</p>
+${errText ? alertBlock(errText) : ""}
+${ssoBlock}
+${sepBlock}
+${formBlock}
 <p class="note">${t("login_note")}</p>`,
   });
 }
@@ -78,7 +112,12 @@ export interface ConsentPageOptions {
   redirectUri: string;
   /** Hidden fields the host needs back with the decision, its CSRF token among them. */
   fields: Record<string, string>;
-  error?: "wrong" | "expired" | "no_password";
+  error?: "wrong" | "expired" | "no_password" | "sso_required";
+  idpName?: string;
+  allowPassword?: boolean;
+  /** Display label of the already-authenticated browser SSO user (omits password input). */
+  authenticatedUser?: string;
+  returnTo?: string;
 }
 
 /**
@@ -94,9 +133,14 @@ export function renderConsentPage({
   redirectUri,
   fields,
   error,
+  idpName,
+  allowPassword = true,
+  authenticatedUser,
+  returnTo,
 }: ConsentPageOptions): string {
   const t = translator(lang);
   const name = escapeHtml(clientName);
+  const safeIdpName = idpName ? escapeHtml(idpName) : "";
   const hidden = Object.entries(fields)
     .map(
       ([key, value]) =>
@@ -106,7 +150,25 @@ export function renderConsentPage({
   const message =
     error === "no_password"
       ? t("consent_no_password", { command: "<code>wrangler secret put OAUTH_PASSWORD</code>" })
-      : error && t(`consent_${error}`);
+      : error === "sso_required"
+        ? t("consent_sso_required", { name: safeIdpName || "SSO" })
+        : error && t(`consent_${error}`);
+  const identityRow = authenticatedUser
+    ? `\n  <div><dt>${t("consent_signed_in_as")}</dt><dd>${escapeHtml(authenticatedUser)}</dd></div>`
+    : "";
+  const ssoHref = `/auth/idp/login?return_to=${encodeURIComponent(returnTo || "/")}`;
+  const ssoButton =
+    !authenticatedUser && idpName
+      ? `<div class="acts"><a class="btn fill" href="${escapeHtml(ssoHref)}">${t("consent_sso_button", { name: safeIdpName })}</a></div>`
+      : "";
+  const passwordField =
+    !authenticatedUser && allowPassword
+      ? `<div class="field">
+    <label for="password">${t("consent_password")}</label>
+    <input class="input" id="password" name="password" type="password" autocomplete="current-password" enterkeyhint="go" required>
+  </div>`
+      : "";
+  const canApprove = Boolean(authenticatedUser || allowPassword);
   return soloPage({
     lang,
     title: t("consent_title", { name: clientName }),
@@ -116,16 +178,14 @@ export function renderConsentPage({
 <p class="alert">${t("consent_body")}</p>
 <dl class="facts">
   <div><dt>${t("consent_app")}</dt><dd>${name}</dd><dd class="note">${t("consent_app_note")}</dd></div>
-  <div><dt>${t("consent_redirect")}</dt><dd><code>${escapeHtml(redirectUri)}</code></dd></div>
+  <div><dt>${t("consent_redirect")}</dt><dd><code>${escapeHtml(redirectUri)}</code></dd></div>${identityRow}
 </dl>
 ${message ? alertBlock(message) : ""}
+${ssoButton}
 <form method="post" action="/oauth/authorize">
-  <div class="field">
-    <label for="password">${t("consent_password")}</label>
-    <input class="input" id="password" name="password" type="password" autocomplete="current-password" enterkeyhint="go" required>
-  </div>
+  ${passwordField}
   <div class="acts">
-    <button class="btn fill" name="decision" value="approve">${t("consent_allow")}</button>
+    ${canApprove ? `<button class="btn fill" name="decision" value="approve">${t("consent_allow")}</button>` : ""}
     <button class="btn" name="decision" value="deny" formnovalidate>${t("consent_deny")}</button>
   </div>
   ${hidden}

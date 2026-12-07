@@ -26,6 +26,17 @@ const EnvSchema = z.object({
   HOST_REPL_OAUTH_CLIENT_SECRET: z.string().optional(),
   HOST_REPL_OAUTH_REDIRECT_URIS: z.string().optional(),
   HOST_REPL_OAUTH_CLIENT_NAME: z.string().optional(),
+  HOST_REPL_IDP_PROVIDER: z.enum(["oidc", "github", "google"]).optional(),
+  HOST_REPL_IDP_NAME: z.string().optional(),
+  HOST_REPL_IDP_ISSUER: z.string().optional(),
+  HOST_REPL_IDP_AUTH_URL: z.string().optional(),
+  HOST_REPL_IDP_TOKEN_URL: z.string().optional(),
+  HOST_REPL_IDP_USERINFO_URL: z.string().optional(),
+  HOST_REPL_IDP_CLIENT_ID: z.string().optional(),
+  HOST_REPL_IDP_CLIENT_SECRET: z.string().optional(),
+  HOST_REPL_IDP_SCOPES: z.string().optional(),
+  HOST_REPL_IDP_ALLOWED_EMAILS: z.string().optional(),
+  HOST_REPL_IDP_ALLOWED_USERS: z.string().optional(),
   HOST_REPL_NODES_CONFIG: z.string().optional(),
   HOST_REPL_HUB_MODE: z.string().optional(),
   HOST_REPL_LOCAL_NODE_ID: z.string().optional(),
@@ -77,6 +88,19 @@ export interface AppConfig {
       clientName?: string;
       redirectUris: string[];
     };
+  };
+  idp: {
+    provider?: "oidc" | "github" | "google";
+    name?: string;
+    issuer?: string;
+    authorizationUrl?: string;
+    tokenUrl?: string;
+    userinfoUrl?: string;
+    clientId?: string;
+    clientSecret?: string;
+    scopes?: string;
+    allowedEmails: string[];
+    allowedUsers: string[];
   };
   hub: {
     nodesConfigPath?: string;
@@ -131,6 +155,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
                 .filter(Boolean),
             }
           : undefined,
+    },
+    idp: {
+      provider: parsed.HOST_REPL_IDP_PROVIDER,
+      name: parsed.HOST_REPL_IDP_NAME?.trim() || undefined,
+      issuer: parsed.HOST_REPL_IDP_ISSUER?.trim() || undefined,
+      authorizationUrl: parsed.HOST_REPL_IDP_AUTH_URL?.trim() || undefined,
+      tokenUrl: parsed.HOST_REPL_IDP_TOKEN_URL?.trim() || undefined,
+      userinfoUrl: parsed.HOST_REPL_IDP_USERINFO_URL?.trim() || undefined,
+      clientId: parsed.HOST_REPL_IDP_CLIENT_ID?.trim() || undefined,
+      clientSecret: parsed.HOST_REPL_IDP_CLIENT_SECRET?.trim() || undefined,
+      scopes: parsed.HOST_REPL_IDP_SCOPES?.trim() || undefined,
+      allowedEmails: (parsed.HOST_REPL_IDP_ALLOWED_EMAILS || "")
+        .split(",")
+        .map((v) => v.trim())
+        .filter(Boolean),
+      allowedUsers: (parsed.HOST_REPL_IDP_ALLOWED_USERS || "")
+        .split(",")
+        .map((v) => v.trim())
+        .filter(Boolean),
     },
     hub: {
       nodesConfigPath: parsed.HOST_REPL_NODES_CONFIG?.trim() || undefined,
