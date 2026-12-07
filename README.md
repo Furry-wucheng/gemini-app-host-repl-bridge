@@ -1,5 +1,7 @@
 # gemini-mac-host-repl-bridge
 
+English | [简体中文](README.zh-CN.md)
+
 Node.js 22+ (TypeScript / ESM) loopback HTTP-to-stdio MCP bridge providing host shell execution and a persistent Node.js REPL for Gemini for Mac.
 
 ## Quick Start
