@@ -217,19 +217,61 @@ export class InboundOAuthServer {
   private loadState(): void {
     if (!fs.existsSync(this.statePath)) return;
     try {
-      const raw = JSON.parse(
-        fs.readFileSync(this.statePath, "utf8"),
-      ) as Partial<PersistedOAuthServerState>;
+      const raw = JSON.parse(fs.readFileSync(this.statePath, "utf8")) as Record<string, unknown>;
       const now = Date.now();
-      for (const [k, v] of Object.entries(raw.clients ?? {})) {
-        this.clients.set(k, v);
+
+      // Support both current Record<id, item> format and legacy pre-refactor array format
+      if (Array.isArray(raw.clients)) {
+        for (const c of raw.clients as RegisteredClient[]) {
+          if (c && typeof c.client_id === "string" && c.client_id) {
+            this.clients.set(c.client_id, c);
+          }
+        }
+      } else if (raw.clients && typeof raw.clients === "object") {
+        for (const [k, v] of Object.entries(raw.clients as Record<string, RegisteredClient>)) {
+          if (v && typeof v === "object") this.clients.set(k, v);
+        }
       }
-      for (const [k, v] of Object.entries(raw.accessTokens ?? {})) {
-        if (v.expires_at > now) this.accessTokens.set(k, v);
-      }
-      for (const [k, v] of Object.entries(raw.refreshTokens ?? {})) {
-        if (v.expires_at > now) this.refreshTokens.set(k, v);
-      }
+
+      const loadTokens = (
+        source: unknown,
+        target: Map<string, StoredAccessToken | StoredRefreshToken>,
+      ) => {
+        if (Array.isArray(source)) {
+          for (const item of source as Array<Record<string, unknown>>) {
+            const token = typeof item?.token === "string" ? item.token : "";
+            const clientId =
+              typeof item?.client_id === "string"
+                ? item.client_id
+                : typeof item?.clientId === "string"
+                  ? item.clientId
+                  : "";
+            const expiresAt =
+              typeof item?.expires_at === "number"
+                ? item.expires_at
+                : typeof item?.expiresAt === "number"
+                  ? item.expiresAt
+                  : 0;
+            if (token && clientId && expiresAt > now) {
+              target.set(token, {
+                client_id: clientId,
+                scope: typeof item.scope === "string" ? item.scope : "mcp:tools",
+                resource: typeof item.resource === "string" ? item.resource : undefined,
+                expires_at: expiresAt,
+              });
+            }
+          }
+        } else if (source && typeof source === "object") {
+          for (const [k, v] of Object.entries(source as Record<string, StoredAccessToken>)) {
+            if (v && typeof v.expires_at === "number" && v.expires_at > now) {
+              target.set(k, v);
+            }
+          }
+        }
+      };
+
+      loadTokens(raw.accessTokens, this.accessTokens);
+      loadTokens(raw.refreshTokens, this.refreshTokens);
     } catch {
       // Ignore corrupt state
     }
