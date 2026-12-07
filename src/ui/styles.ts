@@ -118,6 +118,7 @@ const TOKENS = `
   --t-2xl: clamp(1.75rem, 1.2rem + 2.2vw, 2.5rem);
 
   --page: 71rem;
+  --desk-max: var(--page);
   --gutter: clamp(1rem, 5vw, 4.5rem);
   --ease: cubic-bezier(.23, 1, .32, 1);
 }
@@ -232,8 +233,10 @@ const DASHBOARD = `
 .plant { left: calc(50% + var(--span) / 2 + 72px); }
 .desk {
   display: grid; grid-template-columns: repeat(var(--cols), auto); justify-content: space-around; column-gap: 8px;
-  padding-inline: max(var(--gutter), calc((100% - var(--page)) / 2));
+  padding-inline: max(var(--gutter), calc((100% - var(--desk-max)) / 2));
 }
+@media (min-width: 90rem) { .room { --desk-max: 84rem; } }
+@media (min-width: 115rem) { .room { --desk-max: 96rem; } }
 [data-few="true"] > .desk { justify-content: center; column-gap: 72px; }
 @media (min-width: 60rem) { [data-few="true"] > .prop { display: block; } }
 .desk > li { min-width: max(var(--min), var(--w) * var(--u)); }

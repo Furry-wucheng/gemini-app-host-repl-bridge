@@ -384,7 +384,7 @@ export const DASHBOARD_CLIENT = String.raw`
    */
   var WIDTH = { laptop: 330, monitor: 280, server: 150, phone: 96, cabinet: 170 };
   var BAYS = 8;
-  var crowded = false, lineup = [], picked = {}, cabinet = null, snug = { room: 0, u: 1 };
+  var crowded = false, lineup = [], picked = {}, cabinet = null, snug = { room: 0, shelves: 0, u: 1 };
 
   function space() {
     var desk = $("desk"), css = getComputedStyle(desk);
@@ -397,7 +397,22 @@ export const DASHBOARD_CLIENT = String.raw`
    * How large the drawings can be for these machines to take as few shelves as possible. Widths are
    * those of the drawings at scale 1. Null if they need more shelves, or a scale below the least.
    */
-  function fit(kinds, sp, shelvesMost, least) {
+  function maxShelves(sp) {
+    if (sp.small) return 2;
+    if (innerHeight >= 1180) return 4;
+    if (innerHeight >= 860) return 3;
+    return 2;
+  }
+
+  function scaleRange(small, shelves) {
+    if (small) return shelves > 1 ? { max: 0.42, min: 0.32 } : { max: 0.62, min: 0.46 };
+    if (shelves >= 4) return { max: 0.48, min: 0.42 };
+    if (shelves === 3) return { max: 0.54, min: 0.46 };
+    if (shelves === 2) return { max: 0.62, min: 0.5 };
+    return { max: 1, min: 0.72 };
+  }
+
+  function fit(kinds, sp, shelvesMost, floor) {
     var n = kinds.length;
     function width(u, cols) {
       var total = (cols - 1) * (n < 4 && !sp.small ? 72 : sp.gap);
@@ -410,7 +425,9 @@ export const DASHBOARD_CLIENT = String.raw`
     }
     for (var shelves = 1; shelves <= Math.min(shelvesMost, n); shelves++) {
       var cols = Math.ceil(n / shelves);
-      for (var u = sp.small ? (shelves > 1 ? 0.42 : 0.62) : shelves > 1 ? 0.6 : 1; u >= least; u -= 0.02) {
+      var range = scaleRange(sp.small, shelves);
+      var least = floor != null ? Math.min(range.min, floor) : range.min;
+      for (var u = range.max; u >= least - 0.001; u -= 0.02) {
         if (width(u, cols) <= sp.room || cols === 1) return { cols: cols, u: u, span: width(u, cols) };
       }
     }
@@ -456,16 +473,17 @@ export const DASHBOARD_CLIENT = String.raw`
     desk.hidden = !all.length;
     room.hidden = !data;
     room.dataset.few = String(all.length < 4);
-    var sp = space(), plan = fit(all.map(kindOf), sp, 2, sp.small ? 0.32 : 0.5);
+    var sp = space(), shelvesMost = maxShelves(sp);
+    var plan = fit(all.map(kindOf), sp, shelvesMost, null);
     crowded = all.length > 3 && sp.room > 0 && !plan;
     if (crowded) {
-      var shelves = sp.small ? 2 : 1;
+      var shelves = shelvesMost;
       var perShelf = Math.max(2, Math.floor((sp.room + sp.gap) / (sp.min + sp.gap)));
-      lineup = choose(Math.min(perShelf * shelves, all.length) - 1);
+      lineup = choose(Math.max(1, Math.min(perShelf * shelves, all.length) - 1));
       shown = lineup.map(nodeById);
-      plan = fit(shown.map(kindOf).concat("cabinet"), sp, shelves, 0.3) || { cols: perShelf, u: 0.3, span: sp.room };
+      plan = fit(shown.map(kindOf).concat("cabinet"), sp, shelves, sp.small ? 0.3 : 0.42) || { cols: perShelf, u: sp.small ? 0.3 : 0.42, span: sp.room };
       /* The shelf does not grow and shrink as machines take turns on it. */
-      if (snug.room !== sp.room) snug = { room: sp.room, u: sp.small ? 0.42 : 0.62 };
+      if (snug.room !== sp.room || snug.shelves !== shelves) snug = { room: sp.room, shelves: shelves, u: scaleRange(sp.small, shelves).max };
       plan.u = snug.u = Math.min(snug.u, plan.u);
     } else {
       lineup = [];
@@ -824,12 +842,16 @@ export const DASHBOARD_CLIENT = String.raw`
   $("failed").addEventListener("click", function () { setFilter({ failed: !filter.failed }); });
   $("tool").addEventListener("change", function () { setFilter({ tool: this.value }); });
   $("q").addEventListener("input", function () { setFilter({ q: this.value.trim() }); });
-  var roomWidth = 0;
-  new ResizeObserver(function () {
-    if (roomWidth === $("room").clientWidth) return;
-    roomWidth = $("room").clientWidth;
+  var roomWidth = 0, shelfCap = 0;
+  function onResize() {
+    var w = $("room").clientWidth, cap = maxShelves(space());
+    if (roomWidth === w && shelfCap === cap) return;
+    roomWidth = w;
+    shelfCap = cap;
     renderDesk();
-  }).observe($("room"));
+  }
+  new ResizeObserver(onResize).observe($("room"));
+  addEventListener("resize", onResize);
   $("list-q").addEventListener("input", renderList);
   $("list-off").addEventListener("click", function () { this.setAttribute("aria-pressed", String(this.getAttribute("aria-pressed") !== "true")); renderList(); });
   $("list-close").addEventListener("click", closeList);
