@@ -406,7 +406,7 @@ describe("Cloudflare Worker Hub (HubCore)", () => {
     // 7. Dashboard /login, /, and /api/fleet
     const loginPageRes = await hub.fetch(req("/login"));
     expect(loginPageRes.status).toBe(200);
-    expect(await loginPageRes.text()).toContain("Host REPL Fleet");
+    expect(await loginPageRes.text()).toContain("Host REPL");
 
     const fleetRes = await hub.fetch(
       req("/api/fleet", { headers: { Authorization: "Bearer static-admin-token" } }),

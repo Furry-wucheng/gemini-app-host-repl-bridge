@@ -5,6 +5,7 @@ import { type Context, Hono } from "hono";
 import type { InboundOAuthServer } from "../auth/oauth-server.js";
 import type { NodeRegistry } from "../hub/registry.js";
 import type { AuditLogger } from "../infra/audit.js";
+import { langOf } from "./request-lang.js";
 import { renderDashboardPage, renderLoginPage } from "./templates.js";
 
 const SESSION_COOKIE = "host_repl_ui_session";
@@ -283,29 +284,24 @@ export class FleetDashboardUI {
       "Cache-Control": "no-store",
       "X-Frame-Options": "DENY",
     };
+    const loginPage = (c: Context, error?: "wrong" | "not_configured") =>
+      renderLoginPage({
+        lang: langOf(c),
+        error,
+        oauthEnabled: Boolean(this.oauthProvider?.enabled),
+      });
 
     app.get("/login", (c) => {
       if (this.isCookieAuthenticated(c)) {
         return c.redirect("/", 302);
       }
-      return c.html(
-        renderLoginPage({ oauthEnabled: Boolean(this.oauthProvider?.enabled) }),
-        200,
-        htmlHeaders,
-      );
+      return c.html(loginPage(c), 200, htmlHeaders);
     });
 
     app.post("/login", async (c) => {
       const expected = this.getExpectedPassword();
       if (!expected) {
-        return c.html(
-          renderLoginPage({
-            errorMsg: "Authentication password is not configured.",
-            oauthEnabled: Boolean(this.oauthProvider?.enabled),
-          }),
-          503,
-          htmlHeaders,
-        );
+        return c.html(loginPage(c, "not_configured"), 503, htmlHeaders);
       }
 
       let password = "";
@@ -328,14 +324,7 @@ export class FleetDashboardUI {
 
       if (!timingSafeEqualStr(password, expected)) {
         this.auditLogger?.write({ event: "ui_login_failed" });
-        return c.html(
-          renderLoginPage({
-            errorMsg: "Invalid password. Please try again.",
-            oauthEnabled: Boolean(this.oauthProvider?.enabled),
-          }),
-          403,
-          htmlHeaders,
-        );
+        return c.html(loginPage(c, "wrong"), 403, htmlHeaders);
       }
 
       const token = crypto.randomBytes(32).toString("base64url");
@@ -361,7 +350,11 @@ export class FleetDashboardUI {
       if (!this.isCookieAuthenticated(c)) {
         return c.redirect("/login", 302);
       }
-      return c.html(renderDashboardPage(), 200, htmlHeaders);
+      return c.html(
+        renderDashboardPage({ lang: langOf(c), initial: this.buildFleetPayload() }),
+        200,
+        htmlHeaders,
+      );
     });
 
     app.get("/api/fleet", (c) => {

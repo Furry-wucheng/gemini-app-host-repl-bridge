@@ -53,7 +53,7 @@ describe("FleetDashboardUI", () => {
     // GET /login renders login page
     const loginPage = await app.request("/login");
     expect(loginPage.status).toBe(200);
-    expect(await loginPage.text()).toContain("Host REPL Fleet");
+    expect(await loginPage.text()).toContain("Host REPL");
 
     // Wrong password returns 403
     const badLogin = await app.request("/login", {

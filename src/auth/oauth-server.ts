@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
+import { langOf } from "../ui/request-lang.js";
+import { renderConsentPage, renderMessagePage } from "../ui/templates.js";
 
 const DEFAULT_ACCESS_TTL_SEC = 3600;
 const DEFAULT_REFRESH_TTL_SEC = 30 * 24 * 3600;
@@ -92,15 +94,6 @@ function timingSafeEqualStr(a: string, b: string): boolean {
   const bufB = Buffer.from(b, "utf8");
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
-}
-
-function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 }
 
 export function isValidRedirectUri(uri: string): boolean {
@@ -308,51 +301,20 @@ export class InboundOAuthServer {
     return true;
   }
 
-  private renderConsentPage(
-    csrfToken: string,
-    consent: PendingConsent,
-    errorMessage?: string,
-  ): string {
-    const errBlock = errorMessage ? `<div class="err">${escapeHtml(errorMessage)}</div>` : "";
-    return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Authorize MCP Access</title>
-<style>
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0f1117; color: #e6edf3; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
-  .card { background: #161b22; border: 1px solid #30363d; border-radius: 14px; padding: 28px; max-width: 420px; width: 92%; box-shadow: 0 12px 32px rgba(0,0,0,.45); }
-  h1 { font-size: 18px; margin: 0 0 8px; }
-  p { color: #8b949e; font-size: 13px; line-height: 1.5; margin: 0 0 18px; }
-  .meta { background: #0d1117; border: 1px solid #21262d; border-radius: 8px; padding: 10px 12px; font-size: 12px; margin-bottom: 16px; word-break: break-all; }
-  label { display: block; font-size: 12px; color: #c9d1d9; margin-bottom: 6px; }
-  input[type=password] { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #30363d; background: #0d1117; color: #e6edf3; font-size: 14px; margin-bottom: 16px; }
-  .actions { display: flex; gap: 10px; }
-  button { flex: 1; padding: 10px 14px; border-radius: 8px; border: none; font-size: 14px; font-weight: 600; cursor: pointer; }
-  .approve { background: #238636; color: #fff; }
-  .deny { background: #21262d; color: #c9d1d9; }
-  .err { background: #3d1418; border: 1px solid #f85149; color: #ffa198; border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-bottom: 14px; }
-</style>
-</head>
-<body>
-  <div class="card">
-    <h1>Authorize MCP Client</h1>
-    <p><strong>${escapeHtml(consent.client_name)}</strong> requests full host shell and JS REPL access.</p>
-    <div class="meta">Redirect: ${escapeHtml(consent.redirect_uri)}</div>
-    ${errBlock}
-    <form method="POST" action="/oauth/authorize">
-      <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}" />
-      <label for="pw">Approval Password</label>
-      <input id="pw" name="password" type="password" autocomplete="current-password" required autofocus />
-      <div class="actions">
-        <button class="deny" type="submit" name="decision" value="deny">Deny</button>
-        <button class="approve" type="submit" name="decision" value="approve">Approve</button>
-      </div>
-    </form>
-  </div>
-</body>
-</html>`;
+  private consentPage(c: Context, csrf: string, consent: PendingConsent, error?: "wrong"): string {
+    return renderConsentPage({
+      lang: langOf(c),
+      clientName: consent.client_name,
+      redirectUri: consent.redirect_uri,
+      fields: { csrf },
+      error,
+    });
+  }
+
+  private authErrorPage(c: Context, reason: string) {
+    return c.html(renderMessagePage({ lang: langOf(c), kind: "auth_error", reason }), 400, {
+      "Cache-Control": "no-store",
+    });
   }
 
   private async parseTokenBody(c: Context): Promise<Record<string, string>> {
@@ -481,16 +443,16 @@ export class InboundOAuthServer {
 
       const client = this.clients.get(clientId);
       if (!client) {
-        return c.text("Unknown client_id", 400);
+        return this.authErrorPage(c, "Unknown client_id");
       }
       if (!redirectUri || !matchRedirectUri(client.redirect_uris, redirectUri)) {
-        return c.text("Invalid redirect_uri", 400);
+        return this.authErrorPage(c, "Invalid redirect_uri");
       }
       if (responseType !== "code") {
-        return c.text("Unsupported response_type (only 'code' supported)", 400);
+        return this.authErrorPage(c, "Unsupported response_type (only 'code' supported)");
       }
       if (!codeChallenge || codeChallengeMethod !== "S256") {
-        return c.text("PKCE with S256 code_challenge is required", 400);
+        return this.authErrorPage(c, "PKCE with S256 code_challenge is required");
       }
 
       const csrf = randomToken(16);
@@ -512,7 +474,7 @@ export class InboundOAuthServer {
         "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
       );
       c.header("Cache-Control", "no-store");
-      return c.html(this.renderConsentPage(csrf, consent));
+      return c.html(this.consentPage(c, csrf, consent));
     });
 
     // POST /oauth/authorize — process consent decision
@@ -525,7 +487,7 @@ export class InboundOAuthServer {
       const consent = this.pendingConsents.get(csrf);
       if (!consent || consent.expires_at <= Date.now()) {
         this.pendingConsents.delete(csrf);
-        return c.text("Authorization session expired. Please retry.", 400);
+        return this.authErrorPage(c, "Authorization session expired. Please retry.");
       }
 
       const redirectTarget = new URL(consent.redirect_uri);
@@ -541,7 +503,7 @@ export class InboundOAuthServer {
           "Content-Security-Policy",
           "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
         );
-        return c.html(this.renderConsentPage(csrf, consent, "Invalid approval password."), 401);
+        return c.html(this.consentPage(c, csrf, consent, "wrong"), 401);
       }
 
       this.pendingConsents.delete(csrf);

@@ -36,7 +36,7 @@ npm run lint      # Biome 代码检查与格式校验
 - `src/cli/agent.ts`：反向隧道 Agent（WebSocket `/agent/ws`，支持自动回退 SSE `/agent/stream`）
 - `src/hub/`：多节点 Hub 注册表、HTTP/SSH 节点适配器与周期性健康探测
 - `src/auth/oauth-server.ts`：内置入站 OAuth 2.1 服务端（RFC 9728 / 8414 / 7591 / PKCE S256）
-- `src/ui/`：Fleet Dashboard 控制面板（`/`、`/login`、`/api/fleet`）与共享模板
+- `src/ui/`：中英文网页（控制面板、登录、OAuth 授权），与 Worker 共用。详见 [`DESIGN.md`](DESIGN.md)
 - `src/infra/`：Zod 校验的配置加载、Bearer Token 鉴权（`timingSafeEqual`）与 JSONL 审计日志
 - `worker/`：基于 Cloudflare Workers + Durable Objects 的 Serverless Hub
 - `agent-go/` 与 `android/`：零依赖 Go 反向隧道 Agent 及 Magisk/KernelSU 模块
@@ -88,9 +88,9 @@ npm run lint      # Biome 代码检查与格式校验
 - 直接 stdio 模式：`npm run stdio`（或 `node dist/cli/server.js --stdio`）
 - 卸载：`bash scripts/uninstall.sh`
 
-## 远程 MCP（OAuth 2.1）与 Fleet 控制面板
+## 远程 MCP（OAuth 2.1）与控制面板
 
-启用内置 OAuth 2.1（RFC 9728 / RFC 8414 / RFC 7591 / PKCE S256）与 Fleet Dashboard Web UI（`/`、`/login`、`/api/fleet`）：
+启用内置 OAuth 2.1（RFC 9728 / RFC 8414 / RFC 7591 / PKCE S256）与控制面板（`/`、`/login`、`/api/fleet`）：
 
 ```bash
 HOST_REPL_OAUTH_ENABLED=1 \
@@ -107,6 +107,7 @@ node dist/cli/server.js
 
 1. 创建 `nodes.json`（参考 `nodes.example.json`），定义 `local_node` 与类型为 `agent`、`http` 或 `ssh` 的远程 `nodes`。
 2. 使用 `HOST_REPL_NODES_CONFIG=/path/to/nodes.json` 启动 Hub（支持 `SIGHUP` 热重载及周期性 SSH/HTTP 健康探测）。
+   控制面板根据每个节点的 `tags` 绘制对应外观：`laptop`、`desktop`、`phone` 或 `server`。未设置时按平台判断。
 3. 通过 `node dist/cli/agent.js --connect https://your-hub.example.com` 连接反向隧道 Agent（默认支持 WebSocket `/agent/ws` 并自动回退到 SSE `/agent/stream`；可通过 `--transport ws|sse|auto` 覆盖）。
 
 ## Serverless Hub（Cloudflare Workers）与 Android Go Agent

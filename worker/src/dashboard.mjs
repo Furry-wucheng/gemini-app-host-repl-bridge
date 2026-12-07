@@ -1,4 +1,4 @@
-import { renderDashboardPage, renderLoginPage } from "../../src/ui/templates.ts";
+import { pickLang, renderDashboardPage, renderLoginPage } from "../../src/ui/templates.ts";
 import {
   htmlResponse,
   jsonResponse,
@@ -47,12 +47,13 @@ export class WorkerDashboardUI {
 
   async handleRequest(request, url) {
     const { pathname } = url;
+    const lang = pickLang(request.headers.get("accept-language"), request.headers.get("cookie"));
 
     if (pathname === "/login" && request.method === "GET") {
       if (await this._isCookieAuthed(request)) {
         return Response.redirect(new URL("/", url).toString(), 302);
       }
-      return htmlResponse(renderLoginPage({ oauthEnabled: this.oauthEnabled }));
+      return htmlResponse(renderLoginPage({ lang, oauthEnabled: this.oauthEnabled }));
     }
 
     if (pathname === "/login" && request.method === "POST") {
@@ -70,19 +71,13 @@ export class WorkerDashboardUI {
 
       if (!this.password) {
         return htmlResponse(
-          renderLoginPage({
-            errorMsg: "Authentication password is not configured.",
-            oauthEnabled: this.oauthEnabled,
-          }),
+          renderLoginPage({ lang, error: "not_configured", oauthEnabled: this.oauthEnabled }),
           503
         );
       }
       if (!timingSafeEqualStr(submitted, this.password)) {
         return htmlResponse(
-          renderLoginPage({
-            errorMsg: "Invalid password. Please try again.",
-            oauthEnabled: this.oauthEnabled,
-          }),
+          renderLoginPage({ lang, error: "wrong", oauthEnabled: this.oauthEnabled }),
           403
         );
       }
@@ -134,7 +129,7 @@ export class WorkerDashboardUI {
       if (!authed) {
         return Response.redirect(new URL("/login", url).toString(), 302);
       }
-      return htmlResponse(renderDashboardPage());
+      return htmlResponse(renderDashboardPage({ lang, initial: this.getFleetData() }));
     }
 
     return null;

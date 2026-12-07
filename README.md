@@ -34,7 +34,7 @@ npm run lint      # Biome lint & format check
 - `src/cli/agent.ts`: Reverse-tunnel agent (WebSocket `/agent/ws` with automatic SSE `/agent/stream` fallback)
 - `src/hub/`: Multi-node Hub registry, HTTP/SSH node adapters, and periodic health probes
 - `src/auth/oauth-server.ts`: Built-in inbound OAuth 2.1 server (RFC 9728 / 8414 / 7591 / PKCE S256)
-- `src/ui/`: Fleet Dashboard web UI (`/`, `/login`, `/api/fleet`) with shared templates
+- `src/ui/`: Web pages (dashboard, sign-in, OAuth consent) in English and Chinese, shared with the Worker. See [`DESIGN.md`](DESIGN.md)
 - `src/infra/`: Zod-validated config, Bearer token auth (`timingSafeEqual`), JSONL audit logger
 - `worker/`: Cloudflare Workers + Durable Objects serverless Hub
 - `agent-go/` & `android/`: Zero-dependency Go reverse-tunnel agent & Magisk/KernelSU module
@@ -85,9 +85,9 @@ Inside `js_eval`, use the global `mcp` object (lazy-connected, cached in `cache/
 - Direct stdio mode: `npm run stdio` (or `node dist/cli/server.js --stdio`)
 - Uninstall: `bash scripts/uninstall.sh`
 
-## Remote MCP (OAuth 2.1) & Fleet Dashboard
+## Remote MCP (OAuth 2.1) & Dashboard
 
-Enable built-in OAuth 2.1 (RFC 9728 / RFC 8414 / RFC 7591 / PKCE S256) and the Fleet Dashboard UI (`/`, `/login`, `/api/fleet`):
+Enable built-in OAuth 2.1 (RFC 9728 / RFC 8414 / RFC 7591 / PKCE S256) and the dashboard (`/`, `/login`, `/api/fleet`):
 
 ```bash
 HOST_REPL_OAUTH_ENABLED=1 \
@@ -104,6 +104,7 @@ Run one central Hub with OAuth 2.1 and connect multiple machines (macOS, Windows
 
 1. Create a `nodes.json` (see `nodes.example.json`) defining `local_node` and remote `nodes` of type `agent`, `http`, or `ssh`.
 2. Start the Hub with `HOST_REPL_NODES_CONFIG=/path/to/nodes.json` (supports `SIGHUP` hot-reload and periodic SSH/HTTP health probes).
+   The dashboard draws each machine from its `tags`: `laptop`, `desktop`, `phone` or `server`. Without one it goes by the platform.
 3. Connect reverse-tunnel agents via `node dist/cli/agent.js --connect https://your-hub.example.com` (supports WebSocket `/agent/ws` with automatic SSE `/agent/stream` fallback; override with `--transport ws|sse|auto`).
 
 ## Serverless Hub (Cloudflare Workers) & Android Go Agent
