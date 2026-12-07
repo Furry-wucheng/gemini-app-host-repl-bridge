@@ -7,6 +7,7 @@ Lightweight, zero-dependency static Go reverse-tunnel agent (`agent-go/`) packag
 - `shell_exec` (with persistent `session_id` cwd/env, process-group timeout kill, output truncation)
 - `shell_session_reset`
 - `shell_bg_start` / `shell_bg_status` / `shell_bg_kill`
+- `read_image` (natively reads image files up to 20 MiB and returns MCP image blocks)
 - `host_status` (includes Android `getprop` device model, brand, version, SDK)
 
 `js_eval` / `js_reset` are intentionally omitted on lightweight Go nodes and return a clear error.

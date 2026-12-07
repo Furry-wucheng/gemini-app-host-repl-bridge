@@ -323,7 +323,7 @@ export class HubCore {
             ? info.capabilities
             : Array.isArray(cfg.capabilities) && cfg.capabilities.length > 0
               ? cfg.capabilities
-              : ["shell_exec", "shell_bg", "js_eval", "host_status"];
+              : ["shell_exec", "shell_bg", "js_eval", "read_image", "host_status"];
         list.push({
           id,
           type: "agent",
@@ -349,7 +349,7 @@ export class HubCore {
           description: cfg.description,
           tags: cfg.tags,
           url: cfg.url,
-          capabilities: ["shell_exec", "shell_bg", "js_eval", "host_status"],
+          capabilities: ["shell_exec", "shell_bg", "js_eval", "read_image", "host_status"],
         });
       }
     }

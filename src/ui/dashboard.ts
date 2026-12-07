@@ -219,7 +219,7 @@ export class FleetDashboardUI {
           node_version: process.version,
           default_shell:
             stats.shell?.default_shell || process.env.HOST_REPL_SHELL || process.env.SHELL || "",
-          capabilities: ["shell_exec", "shell_bg", "js_eval", "host_status"],
+          capabilities: ["shell_exec", "shell_bg", "js_eval", "read_image", "host_status"],
         },
       ];
     }

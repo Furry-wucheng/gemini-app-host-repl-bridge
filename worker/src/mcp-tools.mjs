@@ -115,6 +115,23 @@ const BASE_TOOLS = [
     },
   },
   {
+    name: "read_image",
+    description:
+      "Read an image file from the target host and return it as a native MCP image content block (supports PNG, JPEG, WebP, GIF, BMP, SVG up to 20 MiB). Works on Node.js, Go/Android agent, and SSH nodes.",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Path to the image file on the target host (supports ~)." },
+        mime_type: {
+          type: "string",
+          description: "Optional MIME type override (auto-detected from magic bytes / extension if omitted).",
+        },
+      },
+      required: ["path"],
+    },
+  },
+  {
     name: "host_status",
     description: "Return target host runtime status (Node version, user, hostname, uptime, active shell/JS sessions, running background jobs).",
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },

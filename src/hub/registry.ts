@@ -224,7 +224,7 @@ export class NodeRegistry {
           hostname: os.hostname(),
           node_version: process.version,
           default_shell: this.localDefaultShell,
-          capabilities: ["shell_exec", "shell_bg", "js_eval", "host_status"],
+          capabilities: ["shell_exec", "shell_bg", "js_eval", "read_image", "host_status"],
         });
       } else if (cfg.type === "agent") {
         const conn = this.agentConnections.get(id);
@@ -234,7 +234,7 @@ export class NodeRegistry {
             ? info.capabilities
             : Array.isArray(cfg.capabilities) && cfg.capabilities.length > 0
               ? cfg.capabilities
-              : ["shell_exec", "shell_bg", "js_eval", "host_status"];
+              : ["shell_exec", "shell_bg", "js_eval", "read_image", "host_status"];
         list.push({
           id,
           type: "agent",
@@ -263,7 +263,7 @@ export class NodeRegistry {
           last_checked_at: probe?.checkedAt || null,
           latency_ms: probe?.online ? probe.latencyMs : null,
           probe_error: probe && !probe.online ? probe.error : null,
-          capabilities: ["shell_exec", "shell_bg", "js_eval", "host_status"],
+          capabilities: ["shell_exec", "shell_bg", "js_eval", "read_image", "host_status"],
         });
       } else if (cfg.type === "ssh") {
         const probe = this.probeStatus.get(id);
@@ -279,7 +279,7 @@ export class NodeRegistry {
           last_checked_at: probe?.checkedAt || null,
           latency_ms: probe?.online ? probe.latencyMs : null,
           probe_error: probe && !probe.online ? probe.error : null,
-          capabilities: ["shell_exec", "shell_session_reset", "host_status"],
+          capabilities: ["shell_exec", "shell_session_reset", "read_image", "host_status"],
         });
       }
     }

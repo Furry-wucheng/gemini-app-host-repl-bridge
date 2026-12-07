@@ -4,13 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import util from "node:util";
 import vm from "node:vm";
+import { expandHomePath, inferImageMimeType, MAX_IMAGE_BYTES } from "./image.js";
 
 const DEFAULT_CWD = process.env.HOST_REPL_DEFAULT_CWD || os.homedir();
 const DEFAULT_TIMEOUT_MS = Number(process.env.HOST_REPL_JS_TIMEOUT_MS || 30_000);
 const MAX_TIMEOUT_MS = Number(process.env.HOST_REPL_MAX_TIMEOUT_MS || 600_000);
 const DEFAULT_MAX_OUTPUT_BYTES = Number(process.env.HOST_REPL_MAX_OUTPUT_BYTES || 65_536);
 const MAX_EMITTED_IMAGES = 16;
-const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
 export interface EmittedImage {
   data: string;
@@ -82,58 +82,6 @@ function formatArgs(args: unknown[]): string {
       typeof a === "string" ? a : util.inspect(a, { depth: 4, colors: false, maxArrayLength: 100 }),
     )
     .join(" ");
-}
-
-function inferImageMimeType(filePath?: string, buf?: Buffer): string {
-  if (buf && buf.length >= 12) {
-    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
-      return "image/png";
-    }
-    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-      return "image/jpeg";
-    }
-    if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) {
-      return "image/gif";
-    }
-    if (
-      buf[0] === 0x52 &&
-      buf[1] === 0x49 &&
-      buf[2] === 0x46 &&
-      buf[3] === 0x46 &&
-      buf[8] === 0x57 &&
-      buf[9] === 0x45 &&
-      buf[10] === 0x42 &&
-      buf[11] === 0x50
-    ) {
-      return "image/webp";
-    }
-  }
-  const ext = filePath ? path.extname(filePath).toLowerCase() : "";
-  switch (ext) {
-    case ".png":
-      return "image/png";
-    case ".jpg":
-    case ".jpeg":
-      return "image/jpeg";
-    case ".webp":
-      return "image/webp";
-    case ".gif":
-      return "image/gif";
-    case ".bmp":
-      return "image/bmp";
-    case ".svg":
-      return "image/svg+xml";
-    default:
-      return "image/png";
-  }
-}
-
-function expandHomePath(p: string): string {
-  if (p === "~") return os.homedir();
-  if (p.startsWith("~/") || p.startsWith("~\\")) {
-    return path.join(os.homedir(), p.slice(2));
-  }
-  return p;
 }
 
 function compileScript(

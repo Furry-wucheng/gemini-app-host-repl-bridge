@@ -4,6 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { NodeRegistry } from "../hub/registry.js";
 import type { AuditLogger } from "../infra/audit.js";
+import { readImageFile } from "../runtime/image.js";
 import type { JsReplRuntime } from "../runtime/js-repl.js";
 import type { ShellRuntime } from "../runtime/shell.js";
 import type { ShellEnvStatus } from "../runtime/shell-env.js";
@@ -41,6 +42,13 @@ function summarizeForAudit(name: string, args: Record<string, unknown>): Record<
       code: String(args.code ?? "").slice(0, 300),
       session_id: args.session_id ?? "default",
       cwd: args.cwd ?? null,
+    };
+  }
+  if (name === "read_image") {
+    return {
+      node: args.node ?? null,
+      path: String(args.path ?? "").slice(0, 300),
+      mime_type: args.mime_type ?? null,
     };
   }
   return args;
@@ -132,6 +140,30 @@ export function createLocalToolExecutor(
         case "js_reset": {
           payload = jsRepl.reset(args as unknown as Parameters<JsReplRuntime["reset"]>[0]);
           break;
+        }
+        case "read_image": {
+          const rawPath = typeof args.path === "string" ? args.path : "";
+          const mimeType = typeof args.mime_type === "string" ? args.mime_type : undefined;
+          const img = readImageFile(rawPath, { mimeType });
+          auditLogger?.write({
+            tool: toolName,
+            args: summarizeForAudit(toolName, args),
+            ok: true,
+            duration_ms: Date.now() - callStarted,
+          });
+          const meta = {
+            ok: true,
+            path: img.path,
+            mimeType: img.mimeType,
+            bytes: img.bytes,
+          };
+          return {
+            isError: false,
+            content: [
+              { type: "text", text: JSON.stringify(meta, null, 2) },
+              { type: "image", data: img.data, mimeType: img.mimeType },
+            ],
+          };
         }
         case "host_status": {
           payload = {
@@ -485,6 +517,30 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
       }),
     },
     (args) => executeTool("js_reset", args),
+  );
+
+  server.registerTool(
+    "read_image",
+    {
+      description:
+        "Read an image file from the target host and return it as a native MCP image content block (supports PNG, JPEG, WebP, GIF, BMP, SVG up to 20 MiB). Works on Node.js, Go/Android agent, and SSH nodes.",
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: withNodeParam({
+        path: z.string().describe("Path to the image file on the target host (supports ~)."),
+        mime_type: z
+          .string()
+          .optional()
+          .describe(
+            "Optional MIME type override (auto-detected from magic bytes / extension if omitted).",
+          ),
+      }),
+    },
+    (args) => executeTool("read_image", args),
   );
 
   server.registerTool(

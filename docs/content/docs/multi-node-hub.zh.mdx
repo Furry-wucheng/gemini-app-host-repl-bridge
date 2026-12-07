@@ -54,7 +54,7 @@ description: 你通过单个 MCP 入口统一控制 macOS、Windows、Linux、SS
 | `local` | 全部 8 个核心工具 | Hub 在本机执行工具。你设置 `"local_node": false` 来禁用本机节点。 |
 | `agent` | 全部 8 个核心工具（Go Agent 不含 `js_*`） | 远端机器主动向 Hub 建立出站隧道，无需开放入站端口。 |
 | `http` | 全部 8 个核心工具 | Hub 直接连接远端的 Host REPL Bridge HTTP 接口。 |
-| `ssh` | `shell_exec`、`shell_session_reset`、`host_status` | Hub 通过 SSH 执行命令，目标机器无需安装 Node.js。 |
+| `ssh` | `shell_exec`、`shell_session_reset`、`read_image`、`host_status` | Hub 通过 SSH 执行命令，目标机器无需安装 Node.js。 |
 
 ## 2. 启动 Hub
 
