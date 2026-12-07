@@ -3,6 +3,7 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SERVICE_NAME="${HOST_REPL_HUB_SERVICE:-host-repl-hub.service}"
+BRANCH="${HOST_REPL_DEPLOY_BRANCH:-main}"
 
 cd "$REPO_DIR"
 if [ -n "$(git status --porcelain)" ]; then
@@ -10,12 +11,14 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
-echo "[deploy-hub] Pulling latest main..."
-git pull --ff-only origin main
+echo "[deploy-hub] Pulling latest $BRANCH..."
+git pull --ff-only origin "$BRANCH"
 
-echo "[deploy-hub] Running syntax & unit checks..."
-node --check src/*.mjs
-node test/node-registry-reload-test.mjs
+echo "[deploy-hub] Installing dependencies, building, and running checks..."
+npm ci
+npm run typecheck
+npm run build
+npm test
 
 echo "[deploy-hub] Checks passed. Restarting $SERVICE_NAME..."
 sudo -n systemctl restart "$SERVICE_NAME"

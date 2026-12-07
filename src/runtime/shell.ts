@@ -1,18 +1,18 @@
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
 
 const IS_WIN = process.platform === "win32";
 
-function detectDefaultWindowsShell() {
+function detectDefaultWindowsShell(): string {
   try {
-    const res = spawnSync("pwsh.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"], {
-      stdio: "ignore",
-      windowsHide: true,
-      timeout: 5000,
-    });
+    const res = spawnSync(
+      "pwsh.exe",
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"],
+      { stdio: "ignore", windowsHide: true, timeout: 5000 },
+    );
     if (!res.error && res.status === 0) {
       return "pwsh.exe";
     }
@@ -22,22 +22,93 @@ function detectDefaultWindowsShell() {
   return "powershell.exe";
 }
 
+function detectDefaultPosixShell(): string {
+  if (process.env.SHELL) return process.env.SHELL;
+  return fs.existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/bash";
+}
+
 const DEFAULT_SHELL =
-  process.env.HOST_REPL_SHELL ||
-  (IS_WIN ? detectDefaultWindowsShell() : process.env.SHELL || "/bin/zsh");
+  process.env.HOST_REPL_SHELL || (IS_WIN ? detectDefaultWindowsShell() : detectDefaultPosixShell());
 const DEFAULT_CWD = process.env.HOST_REPL_DEFAULT_CWD || os.homedir();
 const DEFAULT_TIMEOUT_MS = Number(process.env.HOST_REPL_DEFAULT_TIMEOUT_MS || 30_000);
 const MAX_TIMEOUT_MS = Number(process.env.HOST_REPL_MAX_TIMEOUT_MS || 600_000);
 const DEFAULT_MAX_OUTPUT_BYTES = Number(process.env.HOST_REPL_MAX_OUTPUT_BYTES || 65_536);
 const BG_BUFFER_MAX_BYTES = Number(process.env.HOST_REPL_BG_BUFFER_BYTES || 262_144);
 
-function clamp(val, min, max, fallback) {
+export interface ShellSession {
+  cwd: string;
+  env: Record<string, string>;
+  updatedAt: number;
+}
+
+export interface BackgroundJob {
+  id: string;
+  command: string;
+  cwd: string;
+  pid: number | undefined;
+  child: ChildProcess;
+  running: boolean;
+  startedAt: number;
+  finishedAt: number | null;
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  stdout: Buffer;
+  stderr: Buffer;
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
+}
+
+export interface ShellExecParams {
+  command: string;
+  cwd?: string;
+  env?: Record<string, string>;
+  timeout_ms?: number;
+  session_id?: string;
+  shell?: string;
+  login?: boolean;
+  max_output_bytes?: number;
+}
+
+export interface ShellExecResult {
+  ok: boolean;
+  exit_code: number | null;
+  signal: NodeJS.Signals | null;
+  timed_out: boolean;
+  cwd: string;
+  session_id: string | null;
+  duration_ms: number;
+  stdout: string;
+  stderr: string;
+  stdout_truncated: boolean;
+  stderr_truncated: boolean;
+}
+
+export interface ShellBgStartParams {
+  command: string;
+  cwd?: string;
+  env?: Record<string, string>;
+  session_id?: string;
+  shell?: string;
+  login?: boolean;
+}
+
+export interface ShellBgStatusParams {
+  job_id?: string;
+  tail_bytes?: number;
+}
+
+export interface ShellBgKillParams {
+  job_id: string;
+  signal?: "SIGTERM" | "SIGKILL" | "SIGINT" | "SIGHUP";
+}
+
+function clamp(val: unknown, min: number, max: number, fallback: number): number {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.floor(n)));
 }
 
-function resolveCwd(requestedCwd, fallbackCwd) {
+function resolveCwd(requestedCwd?: string, fallbackCwd?: string): string {
   const raw = requestedCwd || fallbackCwd || DEFAULT_CWD;
   const expanded =
     raw.startsWith("~/") || raw.startsWith("~\\")
@@ -54,17 +125,19 @@ function resolveCwd(requestedCwd, fallbackCwd) {
   return resolved;
 }
 
-function isPowerShell(shellPath) {
-  const base = path.basename(shellPath).toLowerCase();
-  return base === "powershell" || base === "powershell.exe" || base === "pwsh" || base === "pwsh.exe";
+export function isPowerShell(shellPath: string): boolean {
+  const base = path.win32.basename(shellPath).toLowerCase();
+  return (
+    base === "powershell" || base === "powershell.exe" || base === "pwsh" || base === "pwsh.exe"
+  );
 }
 
-function isCmdExe(shellPath) {
-  const base = path.basename(shellPath).toLowerCase();
+export function isCmdExe(shellPath: string): boolean {
+  const base = path.win32.basename(shellPath).toLowerCase();
   return base === "cmd" || base === "cmd.exe";
 }
 
-const PS_UTF8_PREAMBLE =
+export const PS_UTF8_PREAMBLE =
   "$ProgressPreference = 'SilentlyContinue'; " +
   "$__utf8 = [System.Text.UTF8Encoding]::new($false); " +
   "[Console]::InputEncoding = $__utf8; " +
@@ -72,7 +145,7 @@ const PS_UTF8_PREAMBLE =
   "$OutputEncoding = $__utf8; " +
   "$PSDefaultParameterValues['*:Encoding'] = 'utf8';\n";
 
-function buildShellArgs(shellPath, script, login) {
+export function buildShellArgs(shellPath: string, script: string, login: boolean): string[] {
   if (isPowerShell(shellPath)) {
     const encoded = Buffer.from(PS_UTF8_PREAMBLE + script, "utf16le").toString("base64");
     return ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded];
@@ -80,14 +153,18 @@ function buildShellArgs(shellPath, script, login) {
   if (isCmdExe(shellPath)) {
     return ["/d", "/s", "/c", script];
   }
-  const base = path.basename(shellPath).toLowerCase();
+  const base = path.win32.basename(shellPath).toLowerCase();
   if (login && (base === "zsh" || base === "bash")) {
     return ["-lc", script];
   }
   return ["-c", script];
 }
 
-function wrapCommandWithPwdCapture(shellPath, command, pwdFile) {
+export function wrapCommandWithPwdCapture(
+  shellPath: string,
+  command: string,
+  pwdFile: string | null,
+): string {
   if (!pwdFile) return command;
   if (isPowerShell(shellPath)) {
     return `try {\n${command}\n} finally { try { [System.IO.File]::WriteAllText($env:__HOST_REPL_PWD_FILE, (Get-Location).Path) } catch {} }`;
@@ -95,11 +172,10 @@ function wrapCommandWithPwdCapture(shellPath, command, pwdFile) {
   if (isCmdExe(shellPath)) {
     return `${command} & (set "__rc=!ERRORLEVEL!" & cd > "%__HOST_REPL_PWD_FILE%" 2>nul & exit /b !__rc!)`;
   }
-  // POSIX shells: use EXIT trap to capture final $PWD without polluting stdout/stderr or altering exit code
   return `trap 'printf "%s" "$PWD" > "$__HOST_REPL_PWD_FILE" 2>/dev/null || true' EXIT\n${command}`;
 }
 
-function killProcessGroup(pid, signal = "SIGTERM") {
+function killProcessGroup(pid: number | undefined, signal: NodeJS.Signals = "SIGTERM"): void {
   if (!pid) return;
   if (IS_WIN) {
     try {
@@ -123,7 +199,12 @@ function killProcessGroup(pid, signal = "SIGTERM") {
   }
 }
 
-function appendLimitedBuffer(chunks, totalBytes, chunk, maxBytes) {
+function appendLimitedBuffer(
+  chunks: Buffer[],
+  totalBytes: number,
+  chunk: Buffer | string,
+  maxBytes: number,
+): { totalBytes: number; truncated: boolean } {
   const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
   if (totalBytes >= maxBytes) {
     return { totalBytes, truncated: true };
@@ -137,7 +218,11 @@ function appendLimitedBuffer(chunks, totalBytes, chunk, maxBytes) {
   return { totalBytes: maxBytes, truncated: true };
 }
 
-function appendRollingBuffer(existingBuf, chunk, maxBytes) {
+function appendRollingBuffer(
+  existingBuf: Buffer,
+  chunk: Buffer | string,
+  maxBytes: number,
+): { buf: Buffer; truncated: boolean } {
   const incoming = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
   const combined = Buffer.concat([existingBuf, incoming]);
   if (combined.length <= maxBytes) {
@@ -150,23 +235,25 @@ function appendRollingBuffer(existingBuf, chunk, maxBytes) {
 }
 
 export class ShellRuntime {
-  constructor({ isShellEnvLoaded = () => false } = {}) {
+  private readonly isShellEnvLoaded: () => boolean;
+  private readonly sessions = new Map<string, ShellSession>();
+  private readonly bgJobs = new Map<string, BackgroundJob>();
+
+  constructor({ isShellEnvLoaded = () => false }: { isShellEnvLoaded?: () => boolean } = {}) {
     this.isShellEnvLoaded = isShellEnvLoaded;
-    // sessionId -> { cwd, env, updatedAt }
-    this.sessions = new Map();
-    // jobId -> { id, command, cwd, pid, child, startedAt, finishedAt, exitCode, signal, stdout, stderr, stdoutTruncated, stderrTruncated }
-    this.bgJobs = new Map();
   }
 
-  getSession(sessionId) {
-    if (!this.sessions.has(sessionId)) {
-      this.sessions.set(sessionId, {
+  getSession(sessionId: string): ShellSession {
+    let session = this.sessions.get(sessionId);
+    if (!session) {
+      session = {
         cwd: DEFAULT_CWD,
         env: {},
         updatedAt: Date.now(),
-      });
+      };
+      this.sessions.set(sessionId, session);
     }
-    return this.sessions.get(sessionId);
+    return session;
   }
 
   resetSession(sessionId = "default") {
@@ -188,7 +275,7 @@ export class ShellRuntime {
     shell,
     login,
     max_output_bytes,
-  }) {
+  }: ShellExecParams): Promise<ShellExecResult> {
     if (typeof command !== "string" || !command.trim()) {
       throw new Error("Parameter 'command' must be a non-empty string.");
     }
@@ -205,12 +292,15 @@ export class ShellRuntime {
 
     const effectiveCwd = resolveCwd(cwd, session ? session.cwd : DEFAULT_CWD);
     const pwdFile = session
-      ? path.join(os.tmpdir(), `host-repl-pwd-${process.pid}-${crypto.randomBytes(6).toString("hex")}`)
+      ? path.join(
+          os.tmpdir(),
+          `host-repl-pwd-${process.pid}-${crypto.randomBytes(6).toString("hex")}`,
+        )
       : null;
 
     const wrappedScript = wrapCommandWithPwdCapture(shellPath, command, pwdFile);
 
-    const mergedEnv = {
+    const mergedEnv: NodeJS.ProcessEnv = {
       ...process.env,
       ...(session ? session.env : {}),
       ...(env && typeof env === "object" ? env : {}),
@@ -222,10 +312,10 @@ export class ShellRuntime {
     return new Promise((resolve, reject) => {
       let settled = false;
       let timedOut = false;
-      let killTimer = null;
+      let killTimer: NodeJS.Timeout | null = null;
 
-      const stdoutChunks = [];
-      const stderrChunks = [];
+      const stdoutChunks: Buffer[] = [];
+      const stderrChunks: Buffer[] = [];
       let stdoutBytes = 0;
       let stderrBytes = 0;
       let stdoutTruncated = false;
@@ -248,13 +338,13 @@ export class ShellRuntime {
         killTimer.unref();
       }, timeoutMs);
 
-      child.stdout.on("data", (chunk) => {
+      child.stdout.on("data", (chunk: Buffer) => {
         const res = appendLimitedBuffer(stdoutChunks, stdoutBytes, chunk, maxOutputBytes);
         stdoutBytes = res.totalBytes;
         if (res.truncated) stdoutTruncated = true;
       });
 
-      child.stderr.on("data", (chunk) => {
+      child.stderr.on("data", (chunk: Buffer) => {
         const res = appendLimitedBuffer(stderrChunks, stderrBytes, chunk, maxOutputBytes);
         stderrBytes = res.totalBytes;
         if (res.truncated) stderrTruncated = true;
@@ -313,7 +403,7 @@ export class ShellRuntime {
     });
   }
 
-  startBackground({ command, cwd, env, session_id, shell, login }) {
+  startBackground({ command, cwd, env, session_id, shell, login }: ShellBgStartParams) {
     if (typeof command !== "string" || !command.trim()) {
       throw new Error("Parameter 'command' must be a non-empty string.");
     }
@@ -322,7 +412,7 @@ export class ShellRuntime {
     const useLogin = typeof login === "boolean" ? login : !this.isShellEnvLoaded();
     const session = session_id ? this.getSession(session_id) : null;
     const effectiveCwd = resolveCwd(cwd, session ? session.cwd : DEFAULT_CWD);
-    const mergedEnv = {
+    const mergedEnv: NodeJS.ProcessEnv = {
       ...process.env,
       ...(session ? session.env : {}),
       ...(env && typeof env === "object" ? env : {}),
@@ -337,7 +427,7 @@ export class ShellRuntime {
       stdio: ["ignore", "pipe", "pipe"],
     });
 
-    const job = {
+    const job: BackgroundJob = {
       id: jobId,
       command,
       cwd: effectiveCwd,
@@ -354,13 +444,13 @@ export class ShellRuntime {
       stderrTruncated: false,
     };
 
-    child.stdout.on("data", (chunk) => {
+    child.stdout.on("data", (chunk: Buffer) => {
       const res = appendRollingBuffer(job.stdout, chunk, BG_BUFFER_MAX_BYTES);
       job.stdout = res.buf;
       if (res.truncated) job.stdoutTruncated = true;
     });
 
-    child.stderr.on("data", (chunk) => {
+    child.stderr.on("data", (chunk: Buffer) => {
       const res = appendRollingBuffer(job.stderr, chunk, BG_BUFFER_MAX_BYTES);
       job.stderr = res.buf;
       if (res.truncated) job.stderrTruncated = true;
@@ -376,13 +466,16 @@ export class ShellRuntime {
     child.on("error", (err) => {
       job.running = false;
       job.finishedAt = Date.now();
-      const res = appendRollingBuffer(job.stderr, `\n[spawn error] ${err.message}\n`, BG_BUFFER_MAX_BYTES);
+      const res = appendRollingBuffer(
+        job.stderr,
+        `\n[spawn error] ${err.message}\n`,
+        BG_BUFFER_MAX_BYTES,
+      );
       job.stderr = res.buf;
     });
 
     this.bgJobs.set(jobId, job);
 
-    // Keep job table bounded (evict oldest finished jobs if > 50)
     if (this.bgJobs.size > 50) {
       for (const [id, existing] of this.bgJobs) {
         if (!existing.running) {
@@ -401,7 +494,7 @@ export class ShellRuntime {
     };
   }
 
-  getBackgroundStatus({ job_id, tail_bytes } = {}) {
+  getBackgroundStatus({ job_id, tail_bytes }: ShellBgStatusParams = {}) {
     const tailBytes = clamp(tail_bytes, 256, BG_BUFFER_MAX_BYTES, 16_384);
 
     if (!job_id) {
@@ -424,8 +517,14 @@ export class ShellRuntime {
       throw new Error(`Background job not found: ${job_id}`);
     }
 
-    const stdoutSlice = job.stdout.length > tailBytes ? job.stdout.subarray(job.stdout.length - tailBytes) : job.stdout;
-    const stderrSlice = job.stderr.length > tailBytes ? job.stderr.subarray(job.stderr.length - tailBytes) : job.stderr;
+    const stdoutSlice =
+      job.stdout.length > tailBytes
+        ? job.stdout.subarray(job.stdout.length - tailBytes)
+        : job.stdout;
+    const stderrSlice =
+      job.stderr.length > tailBytes
+        ? job.stderr.subarray(job.stderr.length - tailBytes)
+        : job.stderr;
 
     return {
       job_id: job.id,
@@ -443,7 +542,7 @@ export class ShellRuntime {
     };
   }
 
-  killBackground({ job_id, signal = "SIGTERM" }) {
+  killBackground({ job_id, signal = "SIGTERM" }: ShellBgKillParams) {
     if (!job_id) {
       throw new Error("Parameter 'job_id' is required.");
     }
@@ -451,8 +550,8 @@ export class ShellRuntime {
     if (!job) {
       throw new Error(`Background job not found: ${job_id}`);
     }
-    const allowedSignals = new Set(["SIGTERM", "SIGKILL", "SIGINT", "SIGHUP"]);
-    const sig = allowedSignals.has(signal) ? signal : "SIGTERM";
+    const allowedSignals = new Set<NodeJS.Signals>(["SIGTERM", "SIGKILL", "SIGINT", "SIGHUP"]);
+    const sig: NodeJS.Signals = allowedSignals.has(signal) ? signal : "SIGTERM";
 
     if (job.running) {
       killProcessGroup(job.pid, sig);
@@ -480,7 +579,7 @@ export class ShellRuntime {
     };
   }
 
-  cleanupAll() {
+  cleanupAll(): void {
     for (const job of this.bgJobs.values()) {
       if (job.running) {
         killProcessGroup(job.pid, "SIGTERM");

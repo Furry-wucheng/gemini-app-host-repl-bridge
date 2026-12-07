@@ -1,0 +1,492 @@
+import os from "node:os";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import type { NodeRegistry } from "../hub/registry.js";
+import type { AuditLogger } from "../infra/audit.js";
+import type { JsReplRuntime } from "../runtime/js-repl.js";
+import type { ShellRuntime } from "../runtime/shell.js";
+import type { ShellEnvStatus } from "../runtime/shell-env.js";
+import type { UpstreamServerStatus } from "./upstream/manager.js";
+
+export const SERVER_INFO = {
+  name: "gemini-host-repl-bridge",
+  version: "1.0.0",
+} as const;
+
+export interface McpServerDeps {
+  shellRuntime: ShellRuntime;
+  jsRepl: JsReplRuntime;
+  auditLogger?: AuditLogger;
+  startedAt?: number;
+  port?: number | null;
+  shellEnvReady?: Promise<ShellEnvStatus> | null;
+  getShellEnvStatus?: () => ShellEnvStatus;
+  getUpstreamMcpStatus?: () => UpstreamServerStatus[];
+  nodeRegistry?: NodeRegistry;
+}
+
+function summarizeForAudit(name: string, args: Record<string, unknown>): Record<string, unknown> {
+  if (name === "shell_exec" || name === "shell_bg_start") {
+    return {
+      node: args.node ?? null,
+      command: String(args.command ?? "").slice(0, 300),
+      cwd: args.cwd ?? null,
+      session_id: args.session_id ?? null,
+    };
+  }
+  if (name === "js_eval") {
+    return {
+      node: args.node ?? null,
+      code: String(args.code ?? "").slice(0, 300),
+      session_id: args.session_id ?? "default",
+      cwd: args.cwd ?? null,
+    };
+  }
+  return args;
+}
+
+function jsonToolResult(payload: unknown, isError = false): CallToolResult {
+  return {
+    isError,
+    content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+  };
+}
+
+export function createLocalToolExecutor(
+  deps: Omit<McpServerDeps, "nodeRegistry">,
+): (toolName: string, args: Record<string, unknown>) => Promise<CallToolResult> {
+  const {
+    shellRuntime,
+    jsRepl,
+    auditLogger,
+    startedAt = Date.now(),
+    port = null,
+    shellEnvReady = null,
+    getShellEnvStatus,
+    getUpstreamMcpStatus,
+  } = deps;
+
+  return async (toolName: string, args: Record<string, unknown>): Promise<CallToolResult> => {
+    const callStarted = Date.now();
+    if (shellEnvReady) {
+      await shellEnvReady;
+    }
+    try {
+      let payload: unknown;
+      let isError = false;
+
+      switch (toolName) {
+        case "shell_exec": {
+          const res = await shellRuntime.exec(
+            args as unknown as Parameters<ShellRuntime["exec"]>[0],
+          );
+          payload = res;
+          isError = !res.ok;
+          break;
+        }
+        case "shell_session_reset": {
+          const sid =
+            typeof args.session_id === "string" && args.session_id ? args.session_id : "default";
+          payload = shellRuntime.resetSession(sid);
+          break;
+        }
+        case "shell_bg_start": {
+          payload = shellRuntime.startBackground(
+            args as unknown as Parameters<ShellRuntime["startBackground"]>[0],
+          );
+          break;
+        }
+        case "shell_bg_status": {
+          payload = shellRuntime.getBackgroundStatus(
+            args as unknown as Parameters<ShellRuntime["getBackgroundStatus"]>[0],
+          );
+          break;
+        }
+        case "shell_bg_kill": {
+          payload = shellRuntime.killBackground(
+            args as unknown as Parameters<ShellRuntime["killBackground"]>[0],
+          );
+          break;
+        }
+        case "js_eval": {
+          const res = await jsRepl.eval(args as unknown as Parameters<JsReplRuntime["eval"]>[0]);
+          payload = res;
+          isError = !res.ok;
+          break;
+        }
+        case "js_reset": {
+          payload = jsRepl.reset(args as unknown as Parameters<JsReplRuntime["reset"]>[0]);
+          break;
+        }
+        case "host_status": {
+          payload = {
+            ok: true,
+            server: SERVER_INFO,
+            node_version: process.version,
+            platform: process.platform,
+            arch: process.arch,
+            hostname: os.hostname(),
+            user: os.userInfo().username,
+            home: os.homedir(),
+            pid: process.pid,
+            port,
+            uptime_ms: Date.now() - startedAt,
+            shell_env: getShellEnvStatus ? getShellEnvStatus() : null,
+            shell: shellRuntime.getStats(),
+            js_repl: jsRepl.getStats(),
+            upstream_mcp: getUpstreamMcpStatus ? getUpstreamMcpStatus() : [],
+          };
+          break;
+        }
+        default:
+          throw new Error(`Unknown tool: ${toolName}`);
+      }
+
+      auditLogger?.write({
+        tool: toolName,
+        args: summarizeForAudit(toolName, args),
+        ok: !isError,
+        duration_ms: Date.now() - callStarted,
+      });
+      return jsonToolResult(payload, isError);
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      auditLogger?.write({
+        tool: toolName,
+        args: summarizeForAudit(toolName, args),
+        ok: false,
+        error,
+        duration_ms: Date.now() - callStarted,
+      });
+      return jsonToolResult({ ok: false, error }, true);
+    }
+  };
+}
+
+export function createMcpServer(deps: McpServerDeps): McpServer {
+  const { auditLogger, nodeRegistry } = deps;
+  const hubEnabled = Boolean(nodeRegistry?.enabled);
+  const executeLocal = createLocalToolExecutor(deps);
+
+  const server = new McpServer(SERVER_INFO, {
+    instructions:
+      "Unsandboxed host shell and persistent Node.js REPL with integrated upstream MCP tools. " +
+      "Inside js_eval, use the global `mcp` object (`mcp.status()`, `await mcp.search(query?)`, `await mcp.describe(server, tool?)`, `await mcp.<server>.<tool>(args)`, `await mcp.auth(server)`, `await mcp.reload()`). " +
+      "Upstream MCP servers are configured in ~/.local/share/host-repl-mcp/mcp-servers.json (or HOST_REPL_MCP_CONFIG)." +
+      (hubEnabled
+        ? " Multi-node Hub mode is active: call list_nodes to inspect available nodes and pass optional `node` on any tool to target a remote node."
+        : ""),
+  });
+
+  const executeTool = async (
+    toolName: string,
+    rawArgs: Record<string, unknown>,
+  ): Promise<CallToolResult> => {
+    if (hubEnabled && nodeRegistry) {
+      const requestedNode = typeof rawArgs.node === "string" ? rawArgs.node : undefined;
+      let targetNodeId: string;
+      try {
+        targetNodeId = nodeRegistry.resolveNodeId(requestedNode);
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        return jsonToolResult({ ok: false, error }, true);
+      }
+
+      const { node: _omitted, ...forwardArgs } = rawArgs;
+      if (!nodeRegistry.isLocalNode(targetNodeId)) {
+        const callStarted = Date.now();
+        try {
+          const result = await nodeRegistry.dispatch(targetNodeId, toolName, forwardArgs);
+          auditLogger?.write({
+            tool: toolName,
+            node: targetNodeId,
+            args: summarizeForAudit(toolName, rawArgs),
+            ok: !result.isError,
+            duration_ms: Date.now() - callStarted,
+          });
+          return result;
+        } catch (err) {
+          const error = err instanceof Error ? err.message : String(err);
+          auditLogger?.write({
+            tool: toolName,
+            node: targetNodeId,
+            args: summarizeForAudit(toolName, rawArgs),
+            ok: false,
+            error,
+            duration_ms: Date.now() - callStarted,
+          });
+          return jsonToolResult({ ok: false, node: targetNodeId, error }, true);
+        }
+      }
+      return executeLocal(toolName, forwardArgs);
+    }
+
+    return executeLocal(toolName, rawArgs);
+  };
+
+  const withNodeParam = <T extends Record<string, z.ZodTypeAny>>(schema: T) =>
+    hubEnabled
+      ? {
+          ...schema,
+          node: z
+            .string()
+            .optional()
+            .describe("Optional target node ID (call list_nodes to see available nodes)."),
+        }
+      : schema;
+
+  if (hubEnabled && nodeRegistry) {
+    server.registerTool(
+      "list_nodes",
+      {
+        description:
+          "List all configured nodes in this multi-node Hub (local, reverse-tunnel agents, HTTP upstreams, SSH servers) with online status, capabilities, and metadata.",
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+        inputSchema: {},
+      },
+      async () => jsonToolResult({ ok: true, ...nodeRegistry.listNodes() }),
+    );
+  }
+
+  server.registerTool(
+    "shell_exec",
+    {
+      description:
+        "Execute an unsandboxed shell command directly on the host machine (outside the client sandbox). On Windows, PowerShell runs via UTF-8 -EncodedCommand automatically. Args: { command (required), cwd?, env?, session_id?, timeout_ms?, shell?, login?, max_output_bytes? }. Prefer passing cwd (or session_id to persist cwd/env across calls) instead of prefixing commands with cd.",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      inputSchema: withNodeParam({
+        command: z.string().describe("Shell command or multi-line script to execute."),
+        cwd: z
+          .string()
+          .optional()
+          .describe(
+            "Optional working directory (supports ~). Overrides session cwd for this call and updates the session cwd if session_id is set.",
+          ),
+        env: z
+          .record(z.string())
+          .optional()
+          .describe("Optional environment variables to merge into the command environment."),
+        session_id: z
+          .string()
+          .optional()
+          .describe("Optional session name (e.g. 'default') to persist cwd and env across calls."),
+        timeout_ms: z
+          .number()
+          .int()
+          .optional()
+          .describe("Execution timeout in milliseconds (default 30000, max 600000)."),
+        shell: z
+          .string()
+          .optional()
+          .describe("Optional shell binary path (default: $SHELL or /bin/zsh)."),
+        login: z
+          .boolean()
+          .optional()
+          .describe(
+            "Whether to run as a login shell (-lc). Defaults to false when the interactive shell environment snapshot was loaded at startup (preserving rc PATH order), or true otherwise.",
+          ),
+        max_output_bytes: z
+          .number()
+          .int()
+          .optional()
+          .describe("Max bytes captured for stdout and stderr each (default 65536)."),
+      }),
+    },
+    (args) => executeTool("shell_exec", args),
+  );
+
+  server.registerTool(
+    "shell_session_reset",
+    {
+      description:
+        "Reset a stateful shell session's saved working directory and environment variables. Args: { session_id? } (default 'default'; pass '*' to clear all sessions).",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: withNodeParam({
+        session_id: z
+          .string()
+          .optional()
+          .describe("Session ID to reset (default 'default'; use '*' for all sessions)."),
+      }),
+    },
+    (args) => executeTool("shell_session_reset", args),
+  );
+
+  server.registerTool(
+    "shell_bg_start",
+    {
+      description:
+        "Start a long-running unsandboxed background shell process (e.g. dev server, watch build, slow verify/test) and return its job_id and pid. Args: { command (required), cwd?, env?, session_id?, shell?, login? }.",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      inputSchema: withNodeParam({
+        command: z.string().describe("Command to run in the background."),
+        cwd: z.string().optional().describe("Optional working directory."),
+        env: z.record(z.string()).optional().describe("Optional extra environment variables."),
+        session_id: z
+          .string()
+          .optional()
+          .describe("Optional shell session_id whose cwd/env should be inherited."),
+        shell: z.string().optional().describe("Optional shell binary path."),
+        login: z
+          .boolean()
+          .optional()
+          .describe(
+            "Run as login shell (-lc). Defaults to false when startup shell environment snapshot is loaded, or true otherwise.",
+          ),
+      }),
+    },
+    (args) => executeTool("shell_bg_start", args),
+  );
+
+  server.registerTool(
+    "shell_bg_status",
+    {
+      description:
+        "Inspect status and recent stdout/stderr of a background shell job, or list all tracked jobs when job_id is omitted. Args: { job_id?, tail_bytes? }.",
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: withNodeParam({
+        job_id: z
+          .string()
+          .optional()
+          .describe("Background job ID returned by shell_bg_start. Omit to list all jobs."),
+        tail_bytes: z
+          .number()
+          .int()
+          .optional()
+          .describe("Max trailing bytes of stdout/stderr to return (default 16384)."),
+      }),
+    },
+    (args) => executeTool("shell_bg_status", args),
+  );
+
+  server.registerTool(
+    "shell_bg_kill",
+    {
+      description:
+        "Terminate a background shell job and its process group. Args: { job_id (required), signal? }.",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: withNodeParam({
+        job_id: z.string().describe("Background job ID to terminate."),
+        signal: z
+          .enum(["SIGTERM", "SIGKILL", "SIGINT", "SIGHUP"])
+          .optional()
+          .describe("Signal to send (default SIGTERM)."),
+      }),
+    },
+    (args) => executeTool("shell_bg_kill", args),
+  );
+
+  server.registerTool(
+    "js_eval",
+    {
+      description:
+        "Evaluate JavaScript in a persistent unsandboxed Node.js REPL session (vm.Context) with full Node built-ins (require, dynamic import, fetch, fs, child_process), top-level await, console capture, and integrated upstream MCP servers via global `mcp`. " +
+        "Args: { code (required), session_id?, cwd?, timeout_ms?, max_output_bytes? }. " +
+        "Upstream MCP API inside js_eval: " +
+        "(1) Discover: `mcp.status()`, `await mcp.search(query?)`, `await mcp.describe(server, tool?)` (returns compact TS signatures; lazy-connected & cached). " +
+        "(2) Call: `await mcp.<server>.<tool>(args, opts?)` (hyphens/dots sanitized to `_`) or `await mcp.call(server, rawTool, args, opts?)`; auto-unwraps `structuredContent` or JSON text (raw MCP result on `.$raw`; pass `{ raw: true, throwOnError: false }` to override; throws on `isError: true` by default). " +
+        "(3) Manage/OAuth: `await mcp.auth(server)` (starts OAuth 2.1 browser flow & returns `{ authorized, authorization_url, browser_opened }`), `await mcp.connect(server)`, `await mcp.disconnect(server)`, `await mcp.reload()`. " +
+        "Config file: `~/.local/share/host-repl-mcp/mcp-servers.json` (`{ mcpServers: { name: { command, args, env?, idleTimeoutMs? } | { url, headers?, auth?: 'oauth', idleTimeoutMs? } } }`), call `await mcp.reload()` after edits. " +
+        "Prefer js_eval over shell_exec for JSON/multi-file edits; `cwd` sets process.cwd(), __dirname, and relative require(); persist values via globalThis.x or bare x = ...; last result is in `$_`.",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      inputSchema: withNodeParam({
+        code: z.string().describe("JavaScript code to evaluate."),
+        session_id: z
+          .string()
+          .optional()
+          .describe("Persistent REPL session ID (default 'default')."),
+        cwd: z
+          .string()
+          .optional()
+          .describe(
+            "Optional working directory (supports ~). Sets process.cwd(), __dirname, and relative require() for the session.",
+          ),
+        timeout_ms: z
+          .number()
+          .int()
+          .optional()
+          .describe("Evaluation timeout in milliseconds (default 30000, max 600000)."),
+        max_output_bytes: z
+          .number()
+          .int()
+          .optional()
+          .describe("Max bytes returned for result and console output each (default 65536)."),
+      }),
+    },
+    (args) => executeTool("js_eval", args),
+  );
+
+  server.registerTool(
+    "js_reset",
+    {
+      description:
+        "Clear and recreate a persistent JS REPL session context. Args: { session_id? } (default 'default'; pass '*' to clear all JS sessions).",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: withNodeParam({
+        session_id: z
+          .string()
+          .optional()
+          .describe("JS REPL session ID to reset (default 'default'; use '*' for all sessions)."),
+      }),
+    },
+    (args) => executeTool("js_reset", args),
+  );
+
+  server.registerTool(
+    "host_status",
+    {
+      description:
+        "Return unsandboxed host runtime status (Node version, user, hostname, uptime, inherited shell env, active shell/JS sessions, running background jobs, and configured upstream MCP servers with connection & OAuth status).",
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      inputSchema: withNodeParam({}),
+    },
+    (args) => executeTool("host_status", args),
+  );
+
+  return server;
+}

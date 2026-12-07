@@ -9,6 +9,7 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 STATE_DIR="${HOST_REPL_DIR:-$HOME/.local/share/host-repl-mcp}"
+APP_DIR="$STATE_DIR/app"
 PORT="${HOST_REPL_PORT:-18766}"
 LABEL="com.local.host-repl-mcp"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
@@ -43,10 +44,14 @@ if [ "$NODE_MAJOR" -lt 22 ]; then
 fi
 
 NODE_DIR="$(dirname "$NODE_BIN")"
+NPM_BIN="$NODE_DIR/npm"
 USER_SHELL="${HOST_REPL_SHELL:-${SHELL:-/bin/zsh}}"
 
 echo "==> Using Node: $NODE_BIN ($("$NODE_BIN" -v))"
-mkdir -p "$STATE_DIR/src" "$HOME/Library/LaunchAgents"
+echo "==> Building TypeScript project..."
+(cd "$REPO_DIR" && "$NPM_BIN" install && "$NPM_BIN" run build)
+
+mkdir -p "$APP_DIR" "$HOME/Library/LaunchAgents"
 chmod 700 "$STATE_DIR"
 
 # Generate per-machine loopback Bearer token (mode 600)
@@ -55,14 +60,22 @@ if [ ! -f "$STATE_DIR/token" ]; then
   chmod 600 "$STATE_DIR/token"
 fi
 
-# Install server, runtime modules, and bridge scripts
-cp "$REPO_DIR"/src/*.mjs "$STATE_DIR/src/"
+# Install built dist/ and production dependencies into $APP_DIR
+rm -rf "$APP_DIR/dist"
+cp -R "$REPO_DIR/dist" "$APP_DIR/dist"
+cp "$REPO_DIR/package.json" "$APP_DIR/package.json"
+if [ -f "$REPO_DIR/package-lock.json" ]; then
+  cp "$REPO_DIR/package-lock.json" "$APP_DIR/package-lock.json"
+  (cd "$APP_DIR" && "$NPM_BIN" ci --omit=dev)
+else
+  (cd "$APP_DIR" && "$NPM_BIN" install --omit=dev)
+fi
 
 cat > "$STATE_DIR/bridge.sh" <<EOF
 #!/bin/sh
 export HOST_REPL_DIR="$STATE_DIR"
 export HOST_REPL_PORT="$PORT"
-exec "$NODE_BIN" "$STATE_DIR/src/bridge.mjs"
+exec "$NODE_BIN" "$APP_DIR/dist/cli/bridge.js"
 EOF
 chmod +x "$STATE_DIR/bridge.sh"
 
@@ -77,7 +90,7 @@ cat > "$PLIST" <<EOF
   <key>ProgramArguments</key>
   <array>
     <string>$NODE_BIN</string>
-    <string>$STATE_DIR/src/server.mjs</string>
+    <string>$APP_DIR/dist/cli/server.js</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
@@ -126,6 +139,11 @@ const rl = readline.createInterface({ input: p.stdout });
 
 rl.on("line", (line) => {
   const msg = JSON.parse(line);
+  if (msg.error) {
+    console.error("RPC ERROR:", msg);
+    p.kill();
+    process.exit(1);
+  }
   if (msg.id === 1) console.log("INIT OK:", msg.result.serverInfo);
   if (msg.id === 2) console.log("TOOLS:", msg.result.tools.map((t) => t.name));
   if (msg.id === 3) console.log("SHELL OK:", JSON.parse(msg.result.content[0].text).stdout.trim());

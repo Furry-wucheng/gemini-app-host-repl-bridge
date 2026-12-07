@@ -1,15 +1,41 @@
 # gemini-mac-host-repl-bridge
 
-Zero-dependency Node.js 22+ loopback HTTP-to-stdio MCP bridge providing host shell execution and a persistent Node.js REPL for Gemini for Mac.
+Node.js 22+ (TypeScript / ESM) loopback HTTP-to-stdio MCP bridge providing host shell execution and a persistent Node.js REPL for Gemini for Mac.
 
 ## Quick Start
 
 ```bash
-cd /Volumes/Projects/Private/gemini-mac-host-repl-bridge
+git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
+cd gemini-app-host-repl-bridge
 bash scripts/install.sh
 ```
 
-Run `npm test` in a regular terminal to execute the full HTTP + bridge integration test suite.
+## Development
+
+```bash
+npm install
+npm run build
+npm test          # Vitest unit + end-to-end HTTP/bridge suite
+npm run typecheck # TypeScript strict check
+npm run lint      # Biome lint & format check
+```
+
+## Project Structure
+
+- `src/cli/server.ts`: Host daemon (Hono + MCP SDK Streamable HTTP, or `--stdio` mode)
+- `src/cli/bridge.ts`: Sandbox-side stdio-to-loopback-HTTP bridge
+- `src/mcp/server.ts`: MCP tool registration powered by `@modelcontextprotocol/sdk` & `zod`
+- `src/mcp/upstream/`: Upstream MCP config, tool catalog cache, OAuth 2.1 client, and lazy connection manager
+- `src/runtime/shell.ts`: Stateful shell sessions and background job manager
+- `src/runtime/js-repl.ts`: Persistent `vm.Context` JS REPL with serialized `cwd` isolation
+- `src/runtime/shell-env.ts`: Startup interactive login shell environment inheritance
+- `src/cli/agent.ts`: Reverse-tunnel agent (WebSocket `/agent/ws` with automatic SSE `/agent/stream` fallback)
+- `src/hub/`: Multi-node Hub registry, HTTP/SSH node adapters, and periodic health probes
+- `src/auth/oauth-server.ts`: Built-in inbound OAuth 2.1 server (RFC 9728 / 8414 / 7591 / PKCE S256)
+- `src/ui/`: Fleet Dashboard web UI (`/`, `/login`, `/api/fleet`) with shared templates
+- `src/infra/`: Zod-validated config, Bearer token auth (`timingSafeEqual`), JSONL audit logger
+- `worker/`: Cloudflare Workers + Durable Objects serverless Hub
+- `agent-go/` & `android/`: Zero-dependency Go reverse-tunnel agent & Magisk/KernelSU module
 
 ## Tools
 
@@ -20,62 +46,65 @@ Run `npm test` in a regular terminal to execute the full HTTP + bridge integrati
 - `js_reset`: Reset a JS REPL session (`*` clears all).
 - `host_status`: Inspect runtime status, active sessions, and background jobs.
 
+## Upstream MCP Tools in `js_eval`
+
+Configure upstream MCP servers in `~/.local/share/host-repl-mcp/mcp-servers.json` (override with `HOST_REPL_MCP_CONFIG`):
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}" },
+      "idleTimeoutMs": 300000
+    },
+    "linear": {
+      "url": "https://mcp.linear.app/mcp",
+      "auth": "oauth"
+    }
+  }
+}
+```
+
+Inside `js_eval`, use the global `mcp` object (lazy-connected, cached in `cache/tools.json`, auto-reconnecting on disconnect):
+
+- `await mcp.search(query?)`: Search cached/discovered tools across upstream servers.
+- `await mcp.describe(server, tool?)`: View compact TypeScript signatures for a server or tool.
+- `await mcp.<server>.<tool>(args)` / `await mcp.call(server, rawTool, args)`: Call upstream tools with automatic JSON/`structuredContent` unwrapping (throws on `isError: true`).
+- `mcp.status()` / `await mcp.reload()` / `await mcp.auth(server)`: Inspect status, reload config, or trigger browser OAuth 2.1 login (callback at `http://127.0.0.1:18766/oauth/callback`).
+
 ## Operations
 
 - Default port: `18766` (override with `HOST_REPL_PORT`)
 - State dir: `~/.local/share/host-repl-mcp` (override with `HOST_REPL_DIR`)
 - Interactive shell env inheritance: enabled by default at server startup (captures exported env and `PATH` from your interactive login shell once, e.g. `~/.zshrc`, for both `shell_exec` and `js_eval`; disable with `HOST_REPL_INHERIT_SHELL_ENV=0`, tune timeout with `HOST_REPL_SHELL_ENV_TIMEOUT_MS`)
 - Audit log: `~/.local/share/host-repl-mcp/audit.jsonl` (disable with `HOST_REPL_AUDIT=0`)
-- Direct stdio mode: `node src/server.mjs --stdio`
+- Direct stdio mode: `npm run stdio` (or `node dist/cli/server.js --stdio`)
 - Uninstall: `bash scripts/uninstall.sh`
 
-## Remote MCP (OAuth 2.1)
+## Remote MCP (OAuth 2.1) & Fleet Dashboard
 
-To expose this bridge as a remote Streamable HTTP MCP server (for example, as a Gemini Custom Connector on Windows behind a reverse proxy or tunnel), enable built-in OAuth 2.1 (RFC 9728 / RFC 8414 / RFC 7591 / PKCE S256):
+Enable built-in OAuth 2.1 (RFC 9728 / RFC 8414 / RFC 7591 / PKCE S256) and the Fleet Dashboard UI (`/`, `/login`, `/api/fleet`):
 
 ```bash
 HOST_REPL_OAUTH_ENABLED=1 \
 HOST_REPL_OAUTH_PASSWORD="your-strong-password" \
 HOST_REPL_PUBLIC_URL="https://your-tunnel-domain.example.com" \
-node src/server.mjs
+node dist/cli/server.js
 ```
-
-Endpoints exposed when `HOST_REPL_OAUTH_ENABLED=1`:
-- `GET /.well-known/oauth-protected-resource` (RFC 9728)
-- `GET /.well-known/oauth-authorization-server` (RFC 8414)
-- `POST /oauth/register` (RFC 7591 dynamic client registration)
-- `GET / POST /oauth/authorize` (PKCE S256 + password-protected consent page)
-- `POST /oauth/token` (`authorization_code` + `refresh_token` with rotation)
-- `POST /oauth/revoke` (RFC 7009 token revocation)
-
-Additional OAuth environment variables:
-- `HOST_REPL_HOST`: Bind address (default `127.0.0.1`)
-- `HOST_REPL_OAUTH_PASSWORD`: Approval password required on the consent page (if omitted, a random password is generated at `~/.local/share/host-repl-mcp/oauth_password` with `0600` permissions)
-- `HOST_REPL_OAUTH_CLIENT_ID` / `HOST_REPL_OAUTH_CLIENT_SECRET` / `HOST_REPL_OAUTH_REDIRECT_URIS`: Optional pre-configured static OAuth client
-- `HOST_REPL_OAUTH_TOKEN_TTL` / `HOST_REPL_OAUTH_REFRESH_TTL`: Access/refresh token lifetimes in seconds
 
 > **Security note**: Never expose this server without HTTPS and a strong `HOST_REPL_OAUTH_PASSWORD`. Approving an OAuth client grants unsandboxed host shell and Node.js REPL access.
 
 ## Multi-Node Hub Mode
 
-Run one central Hub with OAuth 2.1 and connect multiple machines (macOS, Windows, Linux servers, routers) behind a single MCP connector.
+Run one central Hub with OAuth 2.1 and connect multiple machines (macOS, Windows, Linux servers, Android devices) behind a single MCP connector.
 
-1. Create a `nodes.json` (see `nodes.example.json`) defining `local_node` and remote `nodes` of type:
-   - `agent`: Reverse-tunnel SSE+POST agent (no public IP or open inbound port required)
-   - `http`: Direct Streamable HTTP upstream `host-repl` instance
-   - `ssh`: Zero-install SSH node (supports `shell_exec`, `shell_session_reset`, `host_status`)
-2. Start the Hub:
-   ```bash
-   HOST_REPL_NODES_CONFIG=/path/to/nodes.json \
-   HOST_REPL_OAUTH_ENABLED=1 \
-   HOST_REPL_OAUTH_PASSWORD="your-strong-password" \
-   node src/server.mjs
-   ```
-3. Connect any reverse-tunnel agent node (MacBook, Win11 desktop, etc.):
-   ```bash
-   HOST_REPL_NODE_ID=mac \
-   HOST_REPL_NODE_TOKEN="replace-with-random-token-for-mac" \
-   node src/server.mjs --connect https://your-hub.example.com
-   ```
+1. Create a `nodes.json` (see `nodes.example.json`) defining `local_node` and remote `nodes` of type `agent`, `http`, or `ssh`.
+2. Start the Hub with `HOST_REPL_NODES_CONFIG=/path/to/nodes.json` (supports `SIGHUP` hot-reload and periodic SSH/HTTP health probes).
+3. Connect reverse-tunnel agents via `node dist/cli/agent.js --connect https://your-hub.example.com` (supports WebSocket `/agent/ws` with automatic SSE `/agent/stream` fallback; override with `--transport ws|sse|auto`).
 
-In Hub mode, MCP exposes `list_nodes` and adds an optional `node` parameter to all tools (`shell_exec`, `js_eval`, `shell_bg_*`, `host_status`).
+## Serverless Hub (Cloudflare Workers) & Android Go Agent
+
+- **Cloudflare Workers + Durable Objects Hub**: See [`worker/README.md`](worker/README.md).
+- **Android Go Agent & Magisk/KernelSU Module**: See [`android/README.md`](android/README.md).

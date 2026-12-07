@@ -1,4 +1,4 @@
-function escapeHtml(str) {
+function escapeHtml(str: unknown): string {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -7,15 +7,21 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
-export function renderLoginPage({ errorMsg = "", oauthEnabled = true } = {}) {
-    const authHint = oauthEnabled
-      ? "Enter your OAuth approval password to access Fleet Mission Control."
-      : "Enter your bridge access token to access Fleet Mission Control.";
-    const errorHtml = errorMsg
-      ? `<div class="err" role="alert">${escapeHtml(errorMsg)}</div>`
-      : "";
+export interface LoginPageOptions {
+  errorMsg?: string;
+  oauthEnabled?: boolean;
+}
 
-    return `<!doctype html>
+export function renderLoginPage({
+  errorMsg = "",
+  oauthEnabled = true,
+}: LoginPageOptions = {}): string {
+  const authHint = oauthEnabled
+    ? "Enter your OAuth approval password to access Fleet Mission Control."
+    : "Enter your bridge access token to access Fleet Mission Control.";
+  const errorHtml = errorMsg ? `<div class="err" role="alert">${escapeHtml(errorMsg)}</div>` : "";
+
+  return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -163,10 +169,10 @@ export function renderLoginPage({ errorMsg = "", oauthEnabled = true } = {}) {
   </div>
 </body>
 </html>`;
-  }
+}
 
-export function renderDashboardPage() {
-    return `<!doctype html>
+export function renderDashboardPage(): string {
+  return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -1226,4 +1232,4 @@ export function renderDashboardPage() {
 </script>
 </body>
 </html>`;
-  }
+}

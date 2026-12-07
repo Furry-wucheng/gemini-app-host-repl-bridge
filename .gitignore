@@ -1,9 +1,9 @@
 .DS_Store
 node_modules/
+dist/
 *.log
 *.jsonl
 token
-dist/
 android/magisk-module/bin/host-repl-agent
 .wrangler/
 .dev.vars

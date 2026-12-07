@@ -8,7 +8,7 @@ Serverless multi-node Hub for `gemini-app-host-repl-bridge`, running on **Cloudf
 - **WebSocket Hibernation**: Agents connect over `/agent/ws` and send `"ping"` every 30s. The Durable Object uses `setWebSocketAutoResponse("ping", "pong")`, so Cloudflare's edge answers keepalives **without waking the DO**, keeping idle Duration usage near zero.
 - **SQLite Persistence**: OAuth clients, tokens, node metadata cache, UI sessions, and recent audit logs are stored in the Durable Object's embedded SQLite database (`ctx.storage.sql`).
 - **Supported node types**:
-  - `agent` (WebSocket reverse-tunnel via `node src/server.mjs --connect https://<your-worker>`)
+  - `agent` (WebSocket reverse-tunnel via `node dist/cli/agent.js --connect https://<your-worker>`)
   - `http` (Direct Streamable HTTP upstream)
   - Note: `local_node` and `ssh` are not supported on Cloudflare Workers and are skipped automatically.
 
@@ -65,10 +65,10 @@ On your Mac / Windows / Linux machine:
 ```bash
 HOST_REPL_NODE_ID=mac \
 HOST_REPL_NODE_TOKEN="replace-with-strong-random-token" \
-node src/server.mjs --connect https://host-repl-hub.<your-subdomain>.workers.dev
+node dist/cli/agent.js --connect https://host-repl-hub.<your-subdomain>.workers.dev
 ```
 
-`src/agent.mjs` defaults to `--transport auto`: it connects via WebSocket (`/agent/ws`) to a Cloudflare Worker Hub and automatically falls back to SSE (`/agent/stream`) for traditional Node.js Hubs. You can also force WebSocket explicitly with `--transport ws` (or `HOST_REPL_AGENT_TRANSPORT=ws`).
+`src/cli/agent.ts` defaults to `--transport auto`: it connects via WebSocket (`/agent/ws`) to a Cloudflare Worker Hub and automatically falls back to SSE (`/agent/stream`) for traditional Node.js Hubs. You can also force WebSocket explicitly with `--transport ws` (or `HOST_REPL_AGENT_TRANSPORT=ws`).
 
 ## Connect Gemini as Remote MCP
 

@@ -42,11 +42,11 @@
     {
       "id": "orc",
       "type": "ssh",
-      "target": "ubuntu@orc.heimao.icu",
+      "target": "ubuntu@example.com",
       "port": 22,
-      "identity_file": "/home/ddc/.ssh/id_ed25519",
+      "identity_file": "/home/user/.ssh/id_ed25519",
       "strict_host_key_checking": false,
-      "description": "Osaka Linux server (SSH-only, no Node required)",
+      "description": "Remote Linux server (SSH-only, no Node required)",
       "tags": [
         "linux",
         "ssh"

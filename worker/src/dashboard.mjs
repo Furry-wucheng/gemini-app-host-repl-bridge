@@ -1,4 +1,4 @@
-import { renderDashboardPage, renderLoginPage } from "../../src/ui-templates.mjs";
+import { renderDashboardPage, renderLoginPage } from "../../src/ui/templates.ts";
 import {
   htmlResponse,
   jsonResponse,
