@@ -422,6 +422,11 @@ if (AGENT_MODE) {
     res.end("Method Not Allowed");
   });
 
+  server.on("upgrade", (_req, socket) => {
+    socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+  });
+
   function shutdown(sig) {
     console.log(`[host-repl-mcp] shutting down (${sig})...`);
     for (const clientRes of allSseClients) {

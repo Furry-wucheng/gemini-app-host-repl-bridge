@@ -231,6 +231,9 @@ export async function runAgentClient({
 
       ws.addEventListener("error", (evt) => {
         lastError = evt?.error || new Error(evt?.message || "WebSocket connection failed");
+        if (!opened) {
+          finish({ opened: false, error: lastError });
+        }
       });
 
       ws.addEventListener("close", (evt) => {
