@@ -1,0 +1,85 @@
+---
+title: Getting Started
+description: Install Host REPL Bridge on macOS, Linux, or Windows and connect your MCP client.
+---
+
+## Prerequisites
+
+- **Node.js 22+** (`node -v`)
+- **macOS, Linux, or Windows**
+
+## Quick Install on macOS (LaunchAgent)
+
+The installer builds the TypeScript project, generates a random Bearer token in `~/.local/share/host-repl-mcp/token`, installs a `launchd` user agent on `127.0.0.1:18766`, and runs an end-to-end health + MCP bridge self-test:
+
+```bash
+git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
+cd gemini-app-host-repl-bridge
+bash scripts/install.sh
+```
+
+To uninstall later:
+
+```bash
+bash scripts/uninstall.sh
+```
+
+## Manual Build (Linux / Windows / Custom Setup)
+
+```bash
+git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
+cd gemini-app-host-repl-bridge
+npm ci
+npm run build
+```
+
+### Option A: Direct Stdio Mode
+
+If your MCP client launches stdio servers directly without a sandbox:
+
+```json
+{
+  "mcpServers": {
+    "host-repl": {
+      "command": "node",
+      "args": ["/path/to/gemini-app-host-repl-bridge/dist/cli/server.js", "--stdio"]
+    }
+  }
+}
+```
+
+### Option B: Loopback HTTP Daemon + Stdio Bridge
+
+If your MCP client runs stdio servers inside a sandbox (such as Gemini for Mac), run the daemon outside the sandbox and point the client at `dist/cli/bridge.js`:
+
+1. Create a token file and start the daemon:
+
+```bash
+mkdir -p ~/.local/share/host-repl-mcp
+openssl rand -hex 32 > ~/.local/share/host-repl-mcp/token
+chmod 600 ~/.local/share/host-repl-mcp/token
+node dist/cli/server.js
+```
+
+2. Register the stdio bridge in your MCP client:
+
+```json
+{
+  "mcpServers": {
+    "host-repl": {
+      "command": "node",
+      "args": ["/path/to/gemini-app-host-repl-bridge/dist/cli/bridge.js"]
+    }
+  }
+}
+```
+
+## Verify the Installation
+
+Check the health endpoint:
+
+```bash
+curl -s http://127.0.0.1:18766/health | jq
+```
+
+You should see `"ok": true`, `"transport": "streamable-http"`, inherited `shellEnv` details, and empty active session counts.
