@@ -19,7 +19,7 @@ import { JsReplRuntime } from "../runtime/js-repl.js";
 import { ShellRuntime } from "../runtime/shell.js";
 import { hydrateProcessEnvFromUserShell, type ShellEnvStatus } from "../runtime/shell-env.js";
 import { FleetDashboardUI } from "../ui/dashboard.js";
-import { langOf } from "../ui/request-lang.js";
+import { prefsOf } from "../ui/request-prefs.js";
 import { renderMessagePage } from "../ui/templates.js";
 
 const config = loadConfig();
@@ -210,9 +210,9 @@ if (stdioMode) {
   );
 
   app.get("/oauth/callback", async (c) => {
-    const lang = langOf(c);
+    const prefs = prefsOf(c);
     const failed = (reason: string) =>
-      c.html(renderMessagePage({ lang, kind: "callback_failed", reason }), 400);
+      c.html(renderMessagePage({ ...prefs, kind: "callback_failed", reason }), 400);
 
     const error = c.req.query("error");
     if (error) {
@@ -225,7 +225,7 @@ if (stdioMode) {
     }
     try {
       const { serverName } = await upstreamMcp.handleOAuthCallback(code, state);
-      return c.html(renderMessagePage({ lang, kind: "callback_ok", name: serverName }));
+      return c.html(renderMessagePage({ ...prefs, kind: "callback_ok", name: serverName }));
     } catch (err) {
       return failed(err instanceof Error ? err.message : String(err));
     }

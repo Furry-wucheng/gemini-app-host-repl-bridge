@@ -6,7 +6,7 @@ import type { InboundOAuthServer } from "../auth/oauth-server.js";
 import type { NodeRegistry } from "../hub/registry.js";
 import type { AuditLogger } from "../infra/audit.js";
 import { AuditFeed } from "./audit-feed.js";
-import { langOf } from "./request-lang.js";
+import { prefsOf } from "./request-prefs.js";
 import { renderDashboardPage, renderLoginPage } from "./templates.js";
 
 const SESSION_COOKIE = "host_repl_ui_session";
@@ -218,7 +218,7 @@ export class FleetDashboardUI {
   ): Response {
     return c.html(
       renderLoginPage({
-        lang: langOf(c),
+        ...prefsOf(c),
         errorMessage,
         oauthEnabled: Boolean(this.oauthProvider?.enabled),
         idpName: this.externalIdp?.enabled ? this.externalIdp.displayName : undefined,
@@ -321,7 +321,7 @@ export class FleetDashboardUI {
     };
     const loginPage = (c: Context, error?: "wrong" | "not_configured" | "password_disabled") =>
       renderLoginPage({
-        lang: langOf(c),
+        ...prefsOf(c),
         error,
         oauthEnabled: Boolean(this.oauthProvider?.enabled),
         idpName: this.externalIdp?.enabled ? this.externalIdp.displayName : undefined,
@@ -384,7 +384,7 @@ export class FleetDashboardUI {
         return c.redirect("/login", 302);
       }
       return c.html(
-        renderDashboardPage({ lang: langOf(c), initial: this.buildFleetPayload() }),
+        renderDashboardPage({ ...prefsOf(c), initial: this.buildFleetPayload() }),
         200,
         htmlHeaders,
       );

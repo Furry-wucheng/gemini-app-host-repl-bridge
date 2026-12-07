@@ -1,11 +1,13 @@
 import { DASHBOARD_CLIENT } from "./dashboard-client.js";
-import { type Lang, stringsFor, translator } from "./i18n.js";
+import { stringsFor, translator } from "./i18n.js";
 import { jsonForScript, languageButton, page } from "./layout.js";
-import { LAMP, PLANT } from "./props.js";
+import { PLAY_CLIENT } from "./play-client.js";
+import { PLAY_CSS } from "./play-styles.js";
+import { type PagePrefs, THEME_COOKIE } from "./prefs.js";
+import { CEILING_LAMP, LAMP, PLANT, TOYS } from "./props.js";
 import { DASHBOARD_CSS } from "./styles.js";
 
-export interface DashboardPageOptions {
-  lang?: Lang;
+export interface DashboardPageOptions extends Partial<PagePrefs> {
   /** The same payload as /api/fleet, so the page has something to show before its first request. */
   initial?: unknown;
 }
@@ -13,18 +15,23 @@ export interface DashboardPageOptions {
 const CHEVRON =
   '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>';
 
-export function renderDashboardPage({ lang = "en", initial }: DashboardPageOptions = {}): string {
+export function renderDashboardPage({
+  lang = "en",
+  theme,
+  initial,
+}: DashboardPageOptions = {}): string {
   const t = translator(lang);
   const boot = jsonForScript({ lang, strings: stringsFor(lang), initial });
 
   return page({
     lang,
+    theme,
     title: "Host REPL",
-    css: DASHBOARD_CSS,
+    css: DASHBOARD_CSS + PLAY_CSS,
     body: `<main>
 <section class="scene">
   <div class="wrap bar">
-    <span class="brand">Host REPL</span>
+    <span class="brand" id="brand">Host REPL</span>
     <span class="updated" id="updated"></span>
     <button type="button" class="btn onwall" id="pause">${t("pause")}</button>
     <details class="menu" id="menu">
@@ -38,7 +45,9 @@ export function renderDashboardPage({ lang = "en", initial }: DashboardPageOptio
       </div>
     </details>
   </div>
-  <div class="wrap intro">
+  <div class="hang" id="hang" hidden>${CEILING_LAMP}</div>
+  <button type="button" class="pull" id="pull" aria-label="${t("lamp")}" title="${t("lamp")}" aria-pressed="${theme === "dark"}" data-cookie="${THEME_COOKIE}" hidden></button>
+  <div class="wrap intro" id="intro">
     <p class="alert bad stale" id="stale" role="status" hidden></p>
     <h1 id="headline">${t("headline_loading")}</h1>
     <p class="sub" id="sub"></p>
@@ -81,7 +90,9 @@ export function renderDashboardPage({ lang = "en", initial }: DashboardPageOptio
 </section>
 </main>
 <p class="sr" id="said" role="status"></p>
+${TOYS}
 <script type="application/json" id="boot">${boot}</script>
+<script>${PLAY_CLIENT}</script>
 <script>${DASHBOARD_CLIENT}</script>`,
   });
 }

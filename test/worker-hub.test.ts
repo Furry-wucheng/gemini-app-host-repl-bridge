@@ -408,6 +408,10 @@ describe("Cloudflare Worker Hub (HubCore)", () => {
     expect(loginPageRes.status).toBe(200);
     expect(await loginPageRes.text()).toContain("Host REPL");
 
+    const choices = { cookie: "host_repl_theme=dark; host_repl_lang=zh" };
+    const chosenPageRes = await hub.fetch(req("/login", { headers: choices }));
+    expect(await chosenPageRes.text()).toContain('<html lang="zh-Hans" data-theme="dark">');
+
     const fleetRes = await hub.fetch(
       req("/api/fleet", { headers: { Authorization: "Bearer static-admin-token" } }),
     );

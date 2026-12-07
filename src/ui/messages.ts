@@ -44,6 +44,7 @@ export const MESSAGES = {
     zh: "Hub 未响应，暂无数据，页面会自动重试。",
   },
   hub_about: { en: "About this hub", zh: "Hub 信息" },
+  lamp: { en: "Dark theme", zh: "深色主题" },
   hub_host: { en: "Host", zh: "主机" },
   hub_uptime: { en: "Uptime", zh: "运行时间" },
   hub_runtime: { en: "Runtime", zh: "运行环境" },

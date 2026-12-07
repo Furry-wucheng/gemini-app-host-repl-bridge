@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 import { DASHBOARD_CLIENT } from "../src/ui/dashboard-client.js";
 import { pickLang } from "../src/ui/i18n.js";
 import { MESSAGES, type MessageKey } from "../src/ui/messages.js";
+import { PLAY_CLIENT } from "../src/ui/play-client.js";
 import {
+  type PagePrefs,
+  pickPrefs,
   renderConsentPage,
   renderDashboardPage,
   renderLoginPage,
@@ -13,6 +16,12 @@ import {
 } from "../src/ui/templates.js";
 
 const keys = Object.keys(MESSAGES) as MessageKey[];
+const everyPage = (prefs: Partial<PagePrefs> = {}) => [
+  renderDashboardPage(prefs),
+  renderLoginPage(prefs),
+  renderConsentPage({ ...prefs, clientName: "x", redirectUri: "x", fields: {} }),
+  renderMessagePage({ ...prefs, kind: "auth_error" }),
+];
 const holes = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
 describe("page language", () => {
@@ -29,6 +38,23 @@ describe("page language", () => {
   it("marks the page with it", () => {
     expect(renderLoginPage({ lang: "zh" })).toContain('<html lang="zh-Hans">');
     expect(renderLoginPage()).toContain('<html lang="en">');
+  });
+});
+
+describe("page theme", () => {
+  it("follows the system, unless the reader has chosen", () => {
+    expect(pickPrefs("zh", undefined)).toEqual({ lang: "zh", theme: undefined });
+    expect(pickPrefs("en", "a=b; host_repl_theme=dark").theme).toBe("dark");
+    expect(pickPrefs("en", "host_repl_theme=light; a=b").theme).toBe("light");
+    expect(pickPrefs("en", "host_repl_theme=pink").theme).toBeUndefined();
+  });
+
+  it("is the same on every page", () => {
+    for (const html of everyPage()) expect(html).toContain('<html lang="en">');
+    for (const html of everyPage({ theme: "dark" })) {
+      expect(html).toContain('<html lang="en" data-theme="dark">');
+      expect(html).not.toContain('name="theme-color" content="#d3e6f5"');
+    }
   });
 });
 
@@ -74,15 +100,24 @@ describe("page strings", () => {
 });
 
 describe("dashboard page", () => {
-  it("has a browser script that parses and can be inlined", () => {
-    expect(() => new vm.Script(DASHBOARD_CLIENT)).not.toThrow();
-    expect(DASHBOARD_CLIENT).not.toMatch(/<\/script|`|\$\{/i);
+  const scripts = [DASHBOARD_CLIENT, PLAY_CLIENT];
+
+  it("has browser scripts that parse and can be inlined", () => {
+    for (const script of scripts) {
+      expect(() => new vm.Script(script)).not.toThrow();
+      expect(script).not.toMatch(/<\/script|`|\$\{/i);
+    }
   });
 
-  it("finds every element its script looks up", () => {
+  it("has every element its scripts look up", () => {
     const html = renderDashboardPage();
-    const ids = [...DASHBOARD_CLIENT.matchAll(/\$\("([a-z-]+)"\)/g)].map((m) => m[1]);
+    const ids = [...scripts.join("\n").matchAll(/\$\("([a-z-]+)"\)/g)].map((m) => m[1]);
     for (const id of ids) expect(html).toContain(`id="${id}"`);
+
+    const toybox = /<template id="toys">.*?<\/template>/s.exec(html)?.[0];
+    const toys = [...PLAY_CLIENT.matchAll(/\btoy\("([a-z]+)"\)/g)].map((m) => m[1]);
+    expect(toys.length).toBeGreaterThan(3);
+    for (const toy of toys) expect(toybox).toMatch(new RegExp(`class="${toy}[ "]`));
   });
 
   it("carries the first data without letting it break out of its block", () => {
@@ -95,13 +130,7 @@ describe("dashboard page", () => {
   });
 
   it("asks for nothing outside the hub", () => {
-    const pages = [
-      renderDashboardPage(),
-      renderLoginPage(),
-      renderConsentPage({ clientName: "x", redirectUri: "x", fields: {} }),
-      renderMessagePage({ kind: "auth_error" }),
-    ];
-    for (const html of pages) {
+    for (const html of everyPage()) {
       expect(html).not.toMatch(/(?:src|href)="(?:https?:)?\/\//);
       expect(html).not.toMatch(/url\(|@import/);
     }

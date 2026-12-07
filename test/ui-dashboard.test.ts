@@ -56,6 +56,11 @@ describe("FleetDashboardUI", () => {
     expect(loginPage.status).toBe(200);
     expect(await loginPage.text()).toContain("Host REPL");
 
+    // ... in the theme and the language its reader chose
+    const choices = { cookie: "host_repl_theme=dark; host_repl_lang=zh" };
+    const chosenPage = await app.request("/login", { headers: choices });
+    expect(await chosenPage.text()).toContain('<html lang="zh-Hans" data-theme="dark">');
+
     // Wrong password returns 403
     const badLogin = await app.request("/login", {
       method: "POST",
