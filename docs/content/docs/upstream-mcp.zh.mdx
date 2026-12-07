@@ -1,0 +1,93 @@
+---
+title: 在 js_eval 中使用上游 MCP
+description: 在 JavaScript 中按需发现、认证并组合任意 stdio 或 HTTP MCP 服务，避免客户端工具列表膨胀。
+---
+
+与其把几十个外部 MCP 工具直接注册到 AI 助手的上下文窗口中，Host REPL Bridge 选择在 `js_eval` 内暴露一个统一的全局 `mcp` 命名空间：
+
+- **不占用顶层工具名额**：保持助手的工具列表精简高效。
+- **按需懒连接与空闲自动断开**：上游服务仅在实际调用时建立连接，并在超过 `idleTimeoutMs` 后自动关闭。
+- **工具目录磁盘缓存**：工具 Schema 缓存于 `~/.local/share/host-repl-mcp/cache/tools.json`。
+- **自动解包结果**：`structuredContent` 与 JSON 文本响应会直接解包为 JS 对象（原始响应保留在 `result.$raw`），`isError: true` 默认抛出异常。
+- **内置 OAuth 2.1 客户端**：支持远程 OAuth MCP 服务，自动拉起浏览器完成授权并持久化令牌。
+
+## 配置方式
+
+创建 `~/.local/share/host-repl-mcp/mcp-servers.json`（或通过 `HOST_REPL_MCP_CONFIG` 指定路径）：
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
+      },
+      "idleTimeoutMs": 300000
+    },
+    "linear": {
+      "url": "https://mcp.linear.app/mcp",
+      "auth": "oauth",
+      "idleTimeoutMs": 300000
+    },
+    "custom-http": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${MY_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+配置中的环境变量占位符（如 `${GITHUB_TOKEN}`）会从守护进程继承的 Shell 环境中展开。修改配置文件后，只需在 `js_eval` 中执行 `await mcp.reload()` 即可生效，无需重启服务。
+
+## `js_eval` 中的 JavaScript API
+
+### 1. 发现服务与工具
+
+```js
+// 查看已配置的服务、连接状态与 OAuth 授权状态
+mcp.status();
+
+// 在所有上游服务缓存/已发现的工具中搜索
+await mcp.search("issue");
+
+// 查看某个服务或特定工具的精简 TypeScript 签名
+await mcp.describe("github");
+await mcp.describe("github", "create_issue");
+```
+
+### 2. 调用上游工具
+
+服务名与工具名中的连字符 `-` 和点号 `.` 会自动转换为下划线 `_`：
+
+```js
+const issues = await mcp.github.list_issues({
+  owner: "SlopCommunistCooperative",
+  repo: "gemini-app-host-repl-bridge",
+});
+
+// 或者使用原始工具名并传入自定义选项
+const raw = await mcp.call("github", "list-issues", { owner: "org", repo: "repo" }, {
+  raw: true,
+  throwOnError: false,
+});
+```
+
+### 3. OAuth 2.1 登录与连接管理
+
+对于配置了 `"auth": "oauth"` 的上游服务：
+
+```js
+await mcp.auth("linear");
+// 返回 { authorized, authorization_url, browser_opened }
+// 在浏览器中完成授权（回调地址：http://127.0.0.1:18766/oauth/callback）
+```
+
+其他生命周期辅助方法：
+
+- `await mcp.connect(server)` — 主动建立连接并刷新工具缓存。
+- `await mcp.disconnect(server)` — 断开当前活跃的上游连接。
+- `await mcp.reload()` — 从磁盘重新加载 `mcp-servers.json`。

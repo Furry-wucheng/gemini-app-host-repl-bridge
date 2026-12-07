@@ -1,0 +1,115 @@
+# gemini-mac-host-repl-bridge
+
+[English](README.md) | 简体中文
+
+基于 Node.js 22+（TypeScript / ESM）的本地回环 HTTP-to-stdio MCP 桥接器，为 Gemini for Mac 等 AI 助手提供非沙盒的宿主机 Shell 执行环境、持久化 Node.js REPL、上游 MCP 工具组合以及多设备集群编排能力。
+
+## 快速开始
+
+```bash
+git clone https://github.com/SlopCommunistCooperative/gemini-app-host-repl-bridge.git
+cd gemini-app-host-repl-bridge
+bash scripts/install.sh
+```
+
+完整使用文档见项目文档站（`docs/`，支持中英文双语）。
+
+## 本地开发
+
+```bash
+npm install
+npm run build
+npm test          # Vitest 单元测试与端到端 HTTP/桥接测试
+npm run typecheck # TypeScript 严格类型检查
+npm run lint      # Biome 代码检查与格式校验
+```
+
+## 项目结构
+
+- `src/cli/server.ts`：宿主机守护进程（Hono + MCP SDK Streamable HTTP，或 `--stdio` 模式）
+- `src/cli/bridge.ts`：沙盒侧 stdio-to-loopback-HTTP 桥接器
+- `src/mcp/server.ts`：基于 `@modelcontextprotocol/sdk` 与 `zod` 的 MCP 工具注册
+- `src/mcp/upstream/`：上游 MCP 服务配置、工具目录缓存、OAuth 2.1 客户端与懒连接管理器
+- `src/runtime/shell.ts`：有状态 Shell 会话与后台任务管理器
+- `src/runtime/js-repl.ts`：带串行化 `cwd` 隔离的持久化 `vm.Context` JS REPL
+- `src/runtime/shell-env.ts`：启动时交互式登录 Shell 环境变量继承
+- `src/cli/agent.ts`：反向隧道 Agent（WebSocket `/agent/ws`，支持自动回退 SSE `/agent/stream`）
+- `src/hub/`：多节点 Hub 注册表、HTTP/SSH 节点适配器与周期性健康探测
+- `src/auth/oauth-server.ts`：内置入站 OAuth 2.1 服务端（RFC 9728 / 8414 / 7591 / PKCE S256）
+- `src/ui/`：Fleet Dashboard 控制面板（`/`、`/login`、`/api/fleet`）与共享模板
+- `src/infra/`：Zod 校验的配置加载、Bearer Token 鉴权（`timingSafeEqual`）与 JSONL 审计日志
+- `worker/`：基于 Cloudflare Workers + Durable Objects 的 Serverless Hub
+- `agent-go/` 与 `android/`：零依赖 Go 反向隧道 Agent 及 Magisk/KernelSU 模块
+- `docs/`：基于 Fumadocs 构建的中英双语用户文档站
+
+## 核心工具
+
+- `shell_exec`：在宿主机执行 Shell 命令，支持 `cwd`、`env`、`timeout_ms` 与有状态 `session_id`。
+- `shell_session_reset`：重置 Shell 会话（`*` 清空全部）。
+- `shell_bg_start` / `shell_bg_status` / `shell_bg_kill`：管理后台 Shell 进程。
+- `js_eval`：持久化 Node.js `vm.Context` REPL，支持 `require`、动态 `import()`、`fetch`、控制台输出捕获与顶层 `await`（最近结果保存在 `$_`）。
+- `js_reset`：重置 JS REPL 会话（`*` 清空全部）。
+- `host_status`：查看运行状态、活跃会话与后台任务。
+
+## 在 `js_eval` 中使用上游 MCP 工具
+
+在 `~/.local/share/host-repl-mcp/mcp-servers.json` 中配置上游 MCP 服务（可通过 `HOST_REPL_MCP_CONFIG` 覆盖）：
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}" },
+      "idleTimeoutMs": 300000
+    },
+    "linear": {
+      "url": "https://mcp.linear.app/mcp",
+      "auth": "oauth"
+    }
+  }
+}
+```
+
+在 `js_eval` 内通过全局 `mcp` 对象调用（懒连接、`cache/tools.json` 磁盘缓存、断线自动重连）：
+
+- `await mcp.search(query?)`：搜索缓存/已发现的上游工具。
+- `await mcp.describe(server, tool?)`：查看服务或工具的精简 TypeScript 签名。
+- `await mcp.<server>.<tool>(args)` / `await mcp.call(server, rawTool, args)`：调用上游工具，自动解包 JSON/`structuredContent`（`isError: true` 时抛出异常）。
+- `mcp.status()` / `await mcp.reload()` / `await mcp.auth(server)`：查看状态、热重载配置或触发浏览器 OAuth 2.1 登录（回调地址 `http://127.0.0.1:18766/oauth/callback`）。
+
+## 运维说明
+
+- 默认端口：`18766`（通过 `HOST_REPL_PORT` 覆盖）
+- 状态目录：`~/.local/share/host-repl-mcp`（通过 `HOST_REPL_DIR` 覆盖）
+- 交互式 Shell 环境变量继承：默认开启（启动时捕获一次交互式登录 Shell 如 `~/.zshrc` 导出的环境变量与 `PATH`，供 `shell_exec` 与 `js_eval` 使用；设置 `HOST_REPL_INHERIT_SHELL_ENV=0` 关闭，通过 `HOST_REPL_SHELL_ENV_TIMEOUT_MS` 调整超时）
+- 审计日志：`~/.local/share/host-repl-mcp/audit.jsonl`（设置 `HOST_REPL_AUDIT=0` 关闭）
+- 直接 stdio 模式：`npm run stdio`（或 `node dist/cli/server.js --stdio`）
+- 卸载：`bash scripts/uninstall.sh`
+
+## 远程 MCP（OAuth 2.1）与 Fleet 控制面板
+
+启用内置 OAuth 2.1（RFC 9728 / RFC 8414 / RFC 7591 / PKCE S256）与 Fleet Dashboard Web UI（`/`、`/login`、`/api/fleet`）：
+
+```bash
+HOST_REPL_OAUTH_ENABLED=1 \
+HOST_REPL_OAUTH_PASSWORD="your-strong-password" \
+HOST_REPL_PUBLIC_URL="https://your-tunnel-domain.example.com" \
+node dist/cli/server.js
+```
+
+> **安全提示**：切勿在未配置 HTTPS 与强 `HOST_REPL_OAUTH_PASSWORD` 的情况下暴露本服务。批准 OAuth 客户端即授予非沙盒宿主机 Shell 与 Node.js REPL 访问权限。
+
+## 多节点 Hub 模式
+
+使用一台带 OAuth 2.1 的中心 Hub，将多台设备（macOS、Windows、Linux 服务器、Android 手机）接入同一个 MCP 连接器：
+
+1. 创建 `nodes.json`（参考 `nodes.example.json`），定义 `local_node` 与类型为 `agent`、`http` 或 `ssh` 的远程 `nodes`。
+2. 使用 `HOST_REPL_NODES_CONFIG=/path/to/nodes.json` 启动 Hub（支持 `SIGHUP` 热重载及周期性 SSH/HTTP 健康探测）。
+3. 通过 `node dist/cli/agent.js --connect https://your-hub.example.com` 连接反向隧道 Agent（默认支持 WebSocket `/agent/ws` 并自动回退到 SSE `/agent/stream`；可通过 `--transport ws|sse|auto` 覆盖）。
+
+## Serverless Hub（Cloudflare Workers）与 Android Go Agent
+
+- **Cloudflare Workers + Durable Objects Hub**：参见 [`worker/README.md`](worker/README.md)。
+- **Android Go Agent 与 Magisk/KernelSU 模块**：参见 [`android/README.md`](android/README.md)。

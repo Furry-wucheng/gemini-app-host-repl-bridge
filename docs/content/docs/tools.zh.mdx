@@ -1,0 +1,66 @@
+---
+title: 核心 MCP 工具
+description: Shell 执行、后台任务、持久化 Node.js REPL 与运行状态检查工具参考。
+---
+
+Host REPL Bridge 默认暴露 8 个核心 MCP 工具（启用多节点 Hub 模式后会额外提供 `list_nodes`）。
+
+## Shell 工具
+
+### `shell_exec`
+
+在宿主机上执行非沙盒 Shell 命令或多行脚本。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `command` | `string` *(必填)* | 要执行的 Shell 命令或脚本。 |
+| `cwd` | `string` | 工作目录（支持 `~`）。若指定了 `session_id`，会同步更新会话的 `cwd`。 |
+| `env` | `Record<string, string>` | 合并到本次命令中的额外环境变量。 |
+| `session_id` | `string` | 在多次调用之间持久化 `cwd` 和 `env`（如 `"default"`）。 |
+| `timeout_ms` | `number` | 超时时间，单位毫秒（默认 `30000`，最大 `600000`）。 |
+| `shell` | `string` | 覆盖默认 Shell 可执行文件（默认取 `HOST_REPL_SHELL`、`$SHELL` 或平台默认值）。 |
+| `login` | `boolean` | 是否以登录 Shell（`-lc`）方式执行。当启动时环境变量继承成功时默认为 `false`。 |
+| `max_output_bytes` | `number` | stdout 与 stderr 各自的最大捕获字节数（默认 `65536`）。 |
+
+> **Windows PowerShell 说明**：在 Windows 上，`shell_exec` 会优先自动选用 `pwsh.exe`，并通过 UTF-8 `-EncodedCommand` 编码执行脚本，同时抑制 CLIXML 进度噪音。
+
+### `shell_session_reset`
+
+重置指定有状态 Shell 会话保存的 `cwd` 与 `env`。传入 `session_id: "*"` 可清空所有 Shell 会话。
+
+### `shell_bg_start`、`shell_bg_status`、`shell_bg_kill`
+
+管理长时间运行的后台进程（如开发服务器、watch 构建、测试套件）：
+
+- `shell_bg_start`：在独立进程组中启动后台命令，返回 `job_id` 与 `pid`。
+- `shell_bg_status`：查看指定 `job_id` 的状态与最近输出（支持 `tail_bytes`，默认 `16384`）；省略 `job_id` 则列出全部受管后台任务。
+- `shell_bg_kill`：向任务所在进程组发送信号，默认 `SIGTERM`，支持 `SIGKILL`、`SIGINT`、`SIGHUP`。
+
+## 持久化 Node.js REPL
+
+### `js_eval`
+
+在持久化的 `vm.Context` 中执行 JavaScript，完整提供 Node.js 内置能力（`require`、动态 `import()`、`fetch`、`fs`、`child_process`）、顶层 `await` 与控制台输出捕获。
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `code` | `string` *(必填)* | 要执行的 JavaScript 代码。 |
+| `session_id` | `string` | 持久化 REPL 上下文 ID（默认 `"default"`）。 |
+| `cwd` | `string` | 为本次调用及会话设置 `process.cwd()`、`__dirname` 和相对 `require()` 基准路径。 |
+| `timeout_ms` | `number` | 执行超时时间，单位毫秒（默认 `30000`，最大 `600000`）。 |
+| `max_output_bytes` | `number` | 返回值与控制台输出各自的最大字节数（默认 `65536`）。 |
+
+使用技巧：
+- 使用 `globalThis.x = ...` 或隐式全局变量 `x = ...` 在多次调用间保留状态。
+- 最近一次表达式的求值结果保存在 `$_` 中。
+- 通过全局 `mcp` 对象发现并调用 [上游 MCP 工具](/zh/docs/upstream-mcp)。
+
+### `js_reset`
+
+销毁并重建指定的持久化 JS REPL 上下文（传入 `session_id: "*"` 可清空全部上下文）。
+
+## 运行状态检查
+
+### `host_status`
+
+返回 Node.js 版本、平台/架构、主机名、当前用户、PID、运行时长、交互式 Shell 环境变量继承状态、活跃 Shell/JS 会话、运行中的后台任务以及已配置的上游 MCP 服务状态。

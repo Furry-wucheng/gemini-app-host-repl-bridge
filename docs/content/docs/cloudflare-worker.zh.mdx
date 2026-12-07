@@ -1,0 +1,70 @@
+---
+title: Cloudflare Worker Hub
+description: 在 Cloudflare Workers 与 SQLite Durable Objects 上部署零服务器（无 VPS）的多节点 Hub。
+---
+
+`worker/` 目录提供了一套完整运行在 **Cloudflare Workers + SQLite Durable Objects** 上的多节点 Hub —— 完全兼容 **Cloudflare Workers 免费套餐**。
+
+## 为什么选择 Worker Hub？
+
+- **零 VPS 成本**：`HubDurableObject` 统一提供 OAuth 2.1、MCP Streamable HTTP（`/mcp`）、Fleet Dashboard（`/`）与 WebSocket Agent 路由（`/agent/ws`）。
+- **WebSocket Hibernation 休眠保活**：Agent 每 30 秒发送 `"ping"`，Cloudflare 边缘节点通过 `setWebSocketAutoResponse` 直接回复 `"pong"`，**无需唤醒 Durable Object**，空闲计费时长趋近于零。
+- **内置 SQLite 持久化**：OAuth 客户端、令牌、节点缓存元数据、UI 会话与近期审计日志均持久化保存在 `ctx.storage.sql` 中。
+- **支持的节点类型**：`agent`（WebSocket）和 `http`（Streamable HTTP 上游）。`local_node` 与 `ssh` 在 Workers 环境中会自动跳过。
+
+## 部署
+
+```bash
+cd worker
+npx wrangler login
+npx wrangler deploy
+```
+
+## 配置 Secrets
+
+1. **OAuth 与控制面板密码**（`OAUTH_ENABLED=1` 时必填）：
+
+```bash
+npx wrangler secret put OAUTH_PASSWORD
+```
+
+2. **节点配置** —— 可选择多节点 JSON（`NODES_CONFIG`）或单节点快捷配置（`NODE_ID` + `NODE_TOKEN`）：
+
+```bash
+npx wrangler secret put NODES_CONFIG
+```
+
+JSON 示例：
+
+```json
+{
+  "default_node": "mac",
+  "nodes": [
+    {
+      "id": "mac",
+      "type": "agent",
+      "token": "replace-with-strong-random-token",
+      "description": "MacBook",
+      "tags": ["macos", "laptop"]
+    }
+  ]
+}
+```
+
+3. *(可选)* **静态 Bearer Token**（用于不走 OAuth 的直连 `/mcp` 客户端）：
+
+```bash
+npx wrangler secret put HOST_REPL_TOKEN
+```
+
+## 连接 Agent 与 MCP 客户端
+
+在你的 Mac / Windows / Linux 机器上启动 Agent：
+
+```bash
+HOST_REPL_NODE_ID=mac \
+HOST_REPL_NODE_TOKEN="replace-with-strong-random-token" \
+node dist/cli/agent.js --connect https://host-repl-hub.<your-subdomain>.workers.dev
+```
+
+随后在 Gemini 中将 `https://host-repl-hub.<your-subdomain>.workers.dev/mcp` 添加为远程 MCP 服务即可（OAuth 2.1 会自动发现并完成授权）。

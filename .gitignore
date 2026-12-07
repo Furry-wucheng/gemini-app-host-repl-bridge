@@ -10,3 +10,4 @@ android/magisk-module/bin/host-repl-agent
 docs/.next/
 docs/out/
 docs/.source/
+*.tsbuildinfo
