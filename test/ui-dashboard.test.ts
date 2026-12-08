@@ -207,3 +207,13 @@ describe("records of one machine", () => {
     expect((await ask("?node=nobody")).audit).toHaveLength(50);
   });
 });
+
+describe("redactString full-length preservation", () => {
+  it("does not truncate long command or code strings while still redacting secrets", () => {
+    const longCmd = `echo ${"a".repeat(5000)} token=supersecret123`;
+    const out = redactString(longCmd);
+    expect(out.length).toBeGreaterThan(5000);
+    expect(out).not.toContain("truncated");
+    expect(out).toContain("token=[REDACTED]");
+  });
+});

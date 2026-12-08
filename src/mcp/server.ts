@@ -35,7 +35,7 @@ function summarizeForAudit(name: string, args: Record<string, unknown>): Record<
   if (name === "shell_exec" || name === "shell_bg_start") {
     return {
       node: args.node ?? null,
-      command: String(args.command ?? "").slice(0, 300),
+      command: String(args.command ?? ""),
       cwd: args.cwd ?? null,
       session_id: args.session_id ?? null,
       ...(name === "shell_bg_start" && args.pty ? { pty: true } : {}),
@@ -46,14 +46,14 @@ function summarizeForAudit(name: string, args: Record<string, unknown>): Record<
     return {
       node: args.node ?? null,
       job_id: args.job_id ?? null,
-      input: args.sensitive ? "[REDACTED]" : String(args.input ?? "").slice(0, 120),
+      input: args.sensitive ? "[REDACTED]" : String(args.input ?? ""),
       ...(args.sensitive ? { sensitive: true } : {}),
     };
   }
   if (name === "js_eval") {
     return {
       node: args.node ?? null,
-      code: String(args.code ?? "").slice(0, 300),
+      code: String(args.code ?? ""),
       session_id: args.session_id ?? null,
       cwd: args.cwd ?? null,
     };
@@ -61,7 +61,7 @@ function summarizeForAudit(name: string, args: Record<string, unknown>): Record<
   if (name === "read_image") {
     return {
       node: args.node ?? null,
-      path: String(args.path ?? "").slice(0, 300),
+      path: String(args.path ?? ""),
       mime_type: args.mime_type ?? null,
     };
   }

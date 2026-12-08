@@ -88,9 +88,6 @@ export function redactString(str: unknown): string {
   s = s.replace(/\b(?:at|rt|sec)_[A-Za-z0-9_-]{12,}\b/g, "[REDACTED_TOKEN]");
   s = s.replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, "[REDACTED_GH_TOKEN]");
   s = s.replace(/\bsk-[A-Za-z0-9_-]{16,}\b/g, "[REDACTED_KEY]");
-  if (s.length > 4000) {
-    s = `${s.slice(0, 4000)}\n… (truncated)`;
-  }
   return s;
 }
 
