@@ -9,6 +9,7 @@ export interface AuditEntry {
   args?: Record<string, unknown>;
   ok?: boolean;
   duration_ms?: number;
+  out?: string;
   error?: string;
 }
 

@@ -256,8 +256,10 @@ export const DEVICES = `
 .off .bay::before, .pending .bay::before { background: var(--led-off); }
 .off .bay::after, .pending .bay::after { background: var(--rack-slot-off); }
 .ping .glass i.now { animation: typed .5s steps(24) both; }
+.ping .glass i.now + i.out { animation: appear .01s .55s both; }
 .ping .bay::before { animation: blink .18s steps(2) 4; }
 @keyframes typed { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes appear { from { visibility: hidden; } to { visibility: visible; } }
 @keyframes blink { 50% { opacity: .25; } }
 
 .cabinet { padding-bottom: .7em; }
@@ -430,6 +432,8 @@ select.pill { max-width: 12rem; border-inline-end: .75rem solid transparent; cur
 @media (hover: hover) { .rec > summary:hover { background: var(--field); } }
 .rec-body { display: grid; gap: 1rem; padding: .25rem 0 1.5rem 4.5rem; }
 .rec-body .facts { grid-template-columns: repeat(auto-fill, minmax(min(12rem, 100%), 1fr)); }
+.rec-out { margin: 0; padding: .625rem .875rem; border-radius: .625rem; background: var(--field); color: var(--ink); font: var(--t-sm)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
+.rec.bad .rec-out { color: var(--warn); }
 
 .empty { padding: 2rem 0 1rem; max-width: 36rem; }
 .empty h3 { font-size: var(--t-lg); }

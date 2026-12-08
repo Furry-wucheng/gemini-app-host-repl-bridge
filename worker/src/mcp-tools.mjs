@@ -1,3 +1,5 @@
+import { extractOutputFromMcpResult, summarizeAuditOutput } from "../../src/infra/audit-summary.ts";
+
 export const SERVER_INFO = {
   name: "gemini-host-repl-bridge-worker",
   version: "1.0.0",
@@ -238,7 +240,8 @@ export async function handleMcpMessage(msg, { listNodes, dispatchToNode, writeAu
 
       if (toolName === "list_nodes") {
         const payload = listNodes();
-        writeAudit?.({ tool: toolName, ok: true, duration_ms: Date.now() - startedAt });
+        const out = summarizeAuditOutput(toolName, payload, true);
+        writeAudit?.({ tool: toolName, ok: true, duration_ms: Date.now() - startedAt, ...(out ? { out } : {}) });
         return {
           jsonrpc: "2.0",
           id,
@@ -264,12 +267,14 @@ export async function handleMcpMessage(msg, { listNodes, dispatchToNode, writeAu
       const { node: requestedNode, ...forwardArgs } = args || {};
       try {
         const { nodeId, mcpResult } = await dispatchToNode(requestedNode, toolName, forwardArgs);
+        const out = extractOutputFromMcpResult(toolName, mcpResult);
         writeAudit?.({
           tool: toolName,
           node: nodeId,
           args: summarizeForAudit(toolName, forwardArgs),
           ok: !mcpResult?.isError,
           duration_ms: Date.now() - startedAt,
+          ...(out ? { out } : {}),
         });
         return { jsonrpc: "2.0", id, result: mcpResult };
       } catch (err) {
