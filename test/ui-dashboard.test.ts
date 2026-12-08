@@ -90,11 +90,23 @@ describe("FleetDashboardUI", () => {
     expect(fleetRes.status).toBe(200);
     const fleet = (await fleetRes.json()) as {
       ok: boolean;
-      hub: { active_sessions: number };
+      hub: {
+        active_sessions: number;
+        features?: {
+          dynamic_nodes: boolean;
+          enroll_enabled: boolean;
+          enroll_auto_approve: boolean;
+        };
+      };
       audit: Array<{ args?: { password?: string } }>;
     };
     expect(fleet.ok).toBe(true);
     expect(fleet.hub.active_sessions).toBe(2);
+    expect(fleet.hub.features).toEqual({
+      dynamic_nodes: false,
+      enroll_enabled: false,
+      enroll_auto_approve: false,
+    });
     const shellAudit = fleet.audit.find((a) => a.args?.password !== undefined);
     expect(shellAudit?.args?.password).toBe("[REDACTED]");
 

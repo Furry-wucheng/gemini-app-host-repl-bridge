@@ -306,6 +306,8 @@ export class FleetDashboardUI {
         shell: stats.shell ?? null,
         js_repl: stats.jsRepl ?? null,
         oauth: this.oauthProvider ? this.oauthProvider.getStats() : { enabled: false },
+        // The Node.js hub has no dynamic enrollment; the dashboard shows no management controls.
+        features: { dynamic_nodes: false, enroll_enabled: false, enroll_auto_approve: false },
       },
       nodes,
       audit,

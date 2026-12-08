@@ -24,6 +24,7 @@ export const DASHBOARD_CLIENT = String.raw`
   var failing = false;
   var paused = false;
   var busy = false;
+  var reloadQueued = false;
   var askedFor = "";
   var seenTo = Infinity;
   var fresh = [];
@@ -112,6 +113,10 @@ export const DASHBOARD_CLIENT = String.raw`
 
   function nodes() { return (data && data.nodes) || []; }
   function nodeById(id) { return nodes().find(function (n) { return n.id === id; }); }
+  /* Hubs that let machines register themselves say so; only they get the management controls. */
+  function canManageNodes() { return Boolean(data && data.hub && data.hub.features && data.hub.features.dynamic_nodes); }
+  function isPending(n) { return Boolean(n && n.status === "pending"); }
+  function isDynamic(n) { return Boolean(n && n.source === "dynamic"); }
   function localId() {
     var local = nodes().find(function (n) { return n.type === "local"; });
     return local ? local.id : (data && data.hub && data.hub.default_node) || "";
@@ -177,6 +182,7 @@ export const DASHBOARD_CLIENT = String.raw`
     return "";
   }
   function statusOf(n) {
+    if (isPending(n)) return t("status_pending");
     if (n.online) {
       var at = usedAt(n);
       return at ? t("status_used", { time: ago(at) }) : t("status_online");
@@ -258,18 +264,28 @@ export const DASHBOARD_CLIENT = String.raw`
 
   function renderTop() {
     var all = nodes();
-    var off = all.filter(function (n) { return !n.online; });
+    /* A machine waiting for approval is not a machine that cannot be reached. */
+    var active = all.filter(function (n) { return !isPending(n); });
+    var pending = all.filter(isPending);
+    var off = active.filter(function (n) { return !n.online; });
+    var gap = zh ? "" : " ";
     var head, sub = "";
     if (!data) head = t("headline_loading");
-    else if (!all.length) { head = t("headline_empty"); sub = t("headline_empty_body"); }
-    else {
-      var v = { total: all.length, off: off.length, name: (off[0] || all[0]).id };
-      if (!off.length) head = count("headline_all", all.length, v);
-      else if (off.length === all.length) head = count("headline_none", all.length, v);
+    else if (!all.length) {
+      head = t("headline_empty");
+      sub = data.hub && data.hub.features && data.hub.features.enroll_enabled ? t("headline_empty_enroll") : t("headline_empty_body");
+    } else if (!active.length) {
+      head = count("pending_notice", pending.length, { n: pending.length });
+      sub = t("machines_hint");
+    } else {
+      var v = { total: active.length, off: off.length, name: (off[0] || active[0]).id };
+      if (!off.length) head = count("headline_all", active.length, v);
+      else if (off.length === active.length) head = count("headline_none", active.length, v);
       else head = count("headline_some", off.length, v);
       var run = entries.find(function (r) { return r.tool && r.machine; });
-      var late = run ? { id: run.machine, at: +run.at } : all.map(function (n) { return { id: n.id, at: usedAt(n) }; }).sort(function (a, b) { return b.at - a.at; })[0];
-      sub = (late.at ? t("last_used", { time: ago(late.at), name: late.id }) : t("last_used_never")) + (zh ? "" : " ") + t("machines_hint");
+      var late = run ? { id: run.machine, at: +run.at } : active.map(function (n) { return { id: n.id, at: usedAt(n) }; }).sort(function (a, b) { return b.at - a.at; })[0];
+      sub = (late.at ? t("last_used", { time: ago(late.at), name: late.id }) : t("last_used_never")) + gap + t("machines_hint");
+      if (pending.length) sub += gap + count("pending_notice", pending.length, { n: pending.length });
     }
     setText($("headline"), head);
     setText($("sub"), sub);
@@ -345,7 +361,9 @@ export const DASHBOARD_CLIENT = String.raw`
   function renderDevice(d, n) {
     setText(d.name, n.id);
     setText(d.status, statusOf(n));
-    d.b.classList.toggle("off", !n.online);
+    var pend = isPending(n);
+    d.b.classList.toggle("off", !n.online && !pend);
+    d.b.classList.toggle("pending", pend);
     d.b.setAttribute("aria-pressed", String(filter.machine === n.id));
     var runs = entries.filter(function (r) { return r.tool && r.machine === n.id; }).slice(0, d.kind === "phone" ? 2 : d.kind === "tablet" ? 4 : 5).reverse();
     var last = runs.length ? runs[runs.length - 1].key : "";
@@ -372,7 +390,7 @@ export const DASHBOARD_CLIENT = String.raw`
   /* Machines that were just used, newest first. Whoever takes this on shows the commands itself. */
   function tell() {
     var ran = fresh.map(function (r) { return { id: r.machine, bad: r.bad, show: function () { ping(r.machine); } }; });
-    var warm = Array.from(devices.keys()).map(nodeById).filter(function (n) { return n && n.online; })
+    var warm = Array.from(devices.keys()).map(nodeById).filter(function (n) { return n && n.online && !isPending(n); })
       .sort(function (a, b) { return usedAt(b) - usedAt(a) || b.is_default - a.is_default; })[0];
     fresh = [];
     var left = document.dispatchEvent(new CustomEvent("desk", { cancelable: true, detail: { ran: ran, warm: warm ? warm.id : "" } }));
@@ -459,7 +477,7 @@ export const DASHBOARD_CLIENT = String.raw`
       add(b, made.art, add(el("span", "tag"), name, status));
       cabinet = { li: place("cabinet", b), b: b, name: name, status: status, bays: made.art.querySelectorAll(".bay") };
     }
-    var off = inside.filter(function (n) { return !n.online; }).length;
+    var off = inside.filter(function (n) { return !n.online && !isPending(n); }).length;
     var lost = Math.ceil(off / inside.length * BAYS);
     setText(cabinet.name, count("cabinet", inside.length, { n: inside.length }));
     setText(cabinet.status, off ? count("cabinet_off", off, { n: off }) : t("cabinet_fine"));
@@ -515,7 +533,8 @@ export const DASHBOARD_CLIENT = String.raw`
   /* ---------- when not all machines fit on the desk: which are down, and the list of all ---------- */
 
   function renderDown() {
-    var box = $("down"), off = crowded ? nodes().filter(function (n) { return !n.online; }) : [];
+    /* Machines waiting for approval may be out of sight too, and need the owner. */
+    var box = $("down"), off = crowded ? nodes().filter(function (n) { return !n.online || isPending(n); }) : [];
     var sig = off.map(function (n) { return n.id + "|" + statusOf(n); }).join("|");
     box.hidden = !off.length;
     if (box.sig === sig) return;
@@ -551,7 +570,9 @@ export const DASHBOARD_CLIENT = String.raw`
     $("list-q").value = "";
     $("list-off").setAttribute("aria-pressed", String(onlyOff));
     order = nodes().slice().sort(function (a, b) {
-      return a.online - b.online || usedAt(b) - usedAt(a) || a.id.localeCompare(b.id, locale, { numeric: true });
+      var aOk = a.online && !isPending(a);
+      var bOk = b.online && !isPending(b);
+      return aOk - bOk || isPending(b) - isPending(a) || usedAt(b) - usedAt(a) || a.id.localeCompare(b.id, locale, { numeric: true });
     }).map(function (n) { return n.id; });
     renderDesk();
     if (matchMedia("(hover: hover)").matches) $("list-q").focus({ preventScroll: true });
@@ -579,14 +600,16 @@ export const DASHBOARD_CLIENT = String.raw`
     setText($("list-title"), t("list_title", { n: nodes().length }));
     nodes().forEach(function (n) { if (order.indexOf(n.id) === -1) order.push(n.id); });
     var want = order.map(nodeById).filter(function (n) {
-      if (!n || (onlyOff && n.online)) return false;
+      if (!n || (onlyOff && n.online && !isPending(n))) return false;
       var h = [n.id, n.description, n.hostname, n.platform, ALIAS[n.platform]].concat(n.tags || []).join(" ").toLowerCase();
       return words.every(function (w) { return h.indexOf(w) !== -1; });
     }).map(function (n) {
       var m = minis.get(n.id) || makeMini(n);
       minis.set(n.id, m);
       setText(m.status, statusOf(n));
-      m.b.classList.toggle("off", !n.online);
+      var pend = isPending(n);
+      m.b.classList.toggle("off", !n.online && !pend);
+      m.b.classList.toggle("pending", pend);
       if (filter.machine === n.id) m.b.setAttribute("aria-current", "true");
       else m.b.removeAttribute("aria-current");
       return m.li;
@@ -617,21 +640,148 @@ export const DASHBOARD_CLIENT = String.raw`
     return parts.join(zh ? "，" : ", ");
   }
 
+  /* Transient management UI state, keyed to the selected machine so 5s polls never wipe it. */
+  var selectedId = "";
+  var confirmState = null;
+  var actionBusy = null;
+  var actionError = null;
+  var rotatedToken = null;
+  var nextFocus = "";
+  var saidTimer = 0;
+
+  function announce(msg) {
+    var box = $("said");
+    box.textContent = msg;
+    clearTimeout(saidTimer);
+    if (msg) saidTimer = setTimeout(function () { if (box.textContent === msg) box.textContent = ""; }, 4000);
+  }
+  function syncActionState(id) {
+    if (selectedId === id) return;
+    selectedId = id;
+    confirmState = null;
+    actionError = null;
+    nextFocus = "";
+    if (rotatedToken && rotatedToken.id !== id) rotatedToken = null;
+  }
+  function refreshNow() {
+    if (busy) { reloadQueued = true; return; }
+    load();
+  }
+  function actButton(label, onClick, cls, id, disabled) {
+    var b = button(label, onClick, cls);
+    b.dataset.id = id;
+    b.disabled = Boolean(disabled);
+    return b;
+  }
+
+  async function runNodeAction(id, action) {
+    if (actionBusy || !canManageNodes()) return;
+    var base = "/api/nodes/" + encodeURIComponent(id);
+    var url = action === "remove" ? base : base + "/" + (action === "rotate" ? "rotate-token" : action);
+    var method = action === "remove" ? "DELETE" : "POST";
+    actionBusy = { id: id, action: action };
+    actionError = null;
+    renderMachine();
+    try {
+      var res = await fetch(url, {
+        method: method,
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal: AbortSignal.timeout(10000)
+      });
+      if (res.status === 401) { actionBusy = null; location.href = "/login"; return; }
+      var body = null;
+      try { body = await res.json(); } catch (e) { body = null; }
+      if (!res.ok || (body && body.ok === false)) {
+        throw new Error((body && body.error) ? String(body.error) : "HTTP " + res.status);
+      }
+      if (action === "rotate") {
+        if (!body || typeof body.node_token !== "string" || !body.node_token) {
+          throw new Error("missing token");
+        }
+        confirmState = null;
+        if (filter.machine === id) {
+          rotatedToken = { id: id, token: body.node_token };
+          nextFocus = "act:copy-token";
+        }
+        announce(t("rotated_title", { name: id }));
+      } else if (action === "approve") {
+        confirmState = null;
+        announce(t("approved_done", { name: id }));
+      } else if (action === "default") {
+        confirmState = null;
+        announce(t("default_done", { name: id }));
+      } else if (action === "remove") {
+        confirmState = null;
+        if (rotatedToken && rotatedToken.id === id) rotatedToken = null;
+        announce(t("removed_done", { name: id }));
+        actionBusy = null;
+        if (filter.machine === id) setFilter({ machine: "" });
+        else renderMachine();
+        refreshNow();
+        return;
+      }
+      actionBusy = null;
+      renderMachine();
+      refreshNow();
+    } catch (err) {
+      var reason = (err && err.message) ? String(err.message) : String(err || "error");
+      var msg = t("action_failed", { reason: reason });
+      actionBusy = null;
+      if (filter.machine === id) actionError = { id: id, message: msg };
+      announce(msg);
+      renderMachine();
+    }
+  }
+
   function renderMachine() {
     var box = $("machine"), n = filter.machine && nodeById(filter.machine);
     box.hidden = !n;
-    if (!n) { box.sig = ""; return; }
-    var sig = JSON.stringify([Object.assign({}, n, { last_checked_at: 0, latency_ms: 0 }), connectionOf(n)]);
-    if (box.sig === sig) return;
-    var held = box.contains(document.activeElement) ? document.activeElement.dataset.id : "";
+    if (!n) {
+      syncActionState("");
+      box.sig = "";
+      return;
+    }
+    syncActionState(n.id);
+    var manage = canManageNodes();
+    var pend = isPending(n);
+    var dyn = isDynamic(n);
+    var conf = manage && confirmState && confirmState.id === n.id ? confirmState.action : "";
+    var tok = manage && rotatedToken && rotatedToken.id === n.id ? rotatedToken.token : "";
+    var isBusy = Boolean(actionBusy);
+    var busyAct = actionBusy && actionBusy.id === n.id ? actionBusy.action : "";
+    var errText = manage && actionError && actionError.id === n.id ? actionError.message : "";
+    var sig = JSON.stringify([
+      Object.assign({}, n, { last_checked_at: 0, latency_ms: 0 }),
+      connectionOf(n),
+      manage,
+      conf,
+      isBusy,
+      busyAct,
+      errText,
+      tok
+    ]);
+    if (box.sig === sig) {
+      if (nextFocus) {
+        var keepTarget = Array.from(box.querySelectorAll("[data-id]")).find(function (x) { return x.dataset.id === nextFocus; });
+        nextFocus = "";
+        if (keepTarget) keepTarget.focus();
+      }
+      return;
+    }
+    var held = nextFocus || (box.contains(document.activeElement) ? document.activeElement.dataset.id : "");
+    nextFocus = "";
     box.sig = sig;
     box.textContent = "";
     var call = button(t("copy_call"), function () { copy(exampleCall(n), call); });
     call.dataset.id = "call";
     box.appendChild(add(el("div", "machine-head"), el("p", "", n.description || n.id), call));
     var dl = el("dl", "facts");
-    if (!n.online) fact(dl, t("detail_problem"), n.probe_error || t("status_offline"), "wide trouble");
+    if (pend) fact(dl, t("detail_status"), t("status_pending"), "wide trouble");
+    else if (!n.online) fact(dl, t("detail_problem"), n.probe_error || t("status_offline"), "wide trouble");
     fact(dl, t("detail_connection"), connectionOf(n) + (n.is_default && nodes().length > 1 ? (zh ? "，" : ", ") + t("default_machine") : ""));
+    if (manage) fact(dl, t("detail_origin"), dyn ? t("origin_dynamic") : t("origin_static"));
     fact(dl, t("detail_address"), n.hostname || (n.target ? n.target + (n.port && n.port !== 22 ? ":" + n.port : "") : n.url));
     fact(dl, t("detail_system"), [n.platform, n.arch].filter(Boolean).join(" "));
     fact(dl, t("detail_runtime"), n.node_version ? (/^v\d/.test(n.node_version) ? "Node.js " : "") + n.node_version : "");
@@ -647,9 +797,57 @@ export const DASHBOARD_CLIENT = String.raw`
       fact(dl, t("detail_tags"), chips);
     }
     box.appendChild(dl);
+    if (manage) {
+      var acts = el("div", "machine-acts");
+      if (conf === "rotate" && dyn) {
+        add(
+          acts,
+          actButton(busyAct === "rotate" ? t("action_working") : t("action_rotate_confirm"), function () { runNodeAction(n.id, "rotate"); }, "btn primary", "act:rotate-confirm", isBusy),
+          actButton(t("action_cancel"), function () { confirmState = null; actionError = null; nextFocus = "act:rotate"; renderMachine(); }, "btn", "act:cancel", isBusy)
+        );
+      } else if (conf === "remove" && dyn) {
+        add(
+          acts,
+          actButton(busyAct === "remove" ? t("action_working") : t("action_remove_confirm"), function () { runNodeAction(n.id, "remove"); }, "btn danger confirm", "act:remove-confirm", isBusy),
+          actButton(t("action_cancel"), function () { confirmState = null; actionError = null; nextFocus = "act:remove"; renderMachine(); }, "btn", "act:cancel", isBusy)
+        );
+      } else {
+        if (dyn && pend) {
+          acts.appendChild(actButton(busyAct === "approve" ? t("action_working") : t("action_approve"), function () { runNodeAction(n.id, "approve"); }, "btn primary", "act:approve", isBusy));
+        }
+        if (!pend && !n.is_default) {
+          acts.appendChild(actButton(busyAct === "default" ? t("action_working") : t("action_set_default"), function () { runNodeAction(n.id, "default"); }, "btn", "act:default", isBusy));
+        }
+        if (dyn) {
+          acts.appendChild(actButton(t("action_rotate_token"), function () { confirmState = { id: n.id, action: "rotate" }; actionError = null; nextFocus = "act:cancel"; renderMachine(); }, "btn", "act:rotate", isBusy));
+          acts.appendChild(actButton(t("action_remove"), function () { confirmState = { id: n.id, action: "remove" }; actionError = null; nextFocus = "act:cancel"; renderMachine(); }, "btn danger", "act:remove", isBusy));
+        }
+      }
+      if (acts.children.length) box.appendChild(acts);
+      if (errText) {
+        var alert = el("p", "alert bad", errText);
+        alert.setAttribute("role", "alert");
+        box.appendChild(alert);
+      }
+      if (tok) {
+        var tbox = el("div", "token-box");
+        tbox.setAttribute("role", "region");
+        tbox.setAttribute("aria-label", t("rotated_title", { name: n.id }));
+        var tcopy = button(t("copy_token"), function () { copy(tok, tcopy); }, "btn primary");
+        tcopy.dataset.id = "act:copy-token";
+        var tdismiss = actButton(t("dismiss"), function () { rotatedToken = null; nextFocus = "act:rotate"; renderMachine(); }, "btn", "act:dismiss-token", false);
+        add(
+          tbox,
+          el("strong", "", t("rotated_title", { name: n.id })),
+          el("p", "note", t("rotated_note")),
+          add(el("div", "token-row"), el("code", "cmd", tok), add(el("div", "token-acts"), tcopy, tdismiss))
+        );
+        box.appendChild(tbox);
+      }
+    }
     if (held) {
       var again = Array.from(box.querySelectorAll("[data-id]")).find(function (x) { return x.dataset.id === held; });
-      if (again) again.focus();
+      if (again && !again.disabled) again.focus();
     }
   }
 
@@ -819,7 +1017,8 @@ export const DASHBOARD_CLIENT = String.raw`
       busy = false;
     }
     steady(render);
-    if (!failing && filter.machine && filter.machine !== askedFor) load();
+    if (reloadQueued) { reloadQueued = false; load(); }
+    else if (!failing && filter.machine && filter.machine !== askedFor) load();
   }
 
   setInterval(function () {
@@ -857,6 +1056,14 @@ export const DASHBOARD_CLIENT = String.raw`
   $("list-off").addEventListener("click", function () { this.setAttribute("aria-pressed", String(this.getAttribute("aria-pressed") !== "true")); renderList(); });
   $("list-close").addEventListener("click", closeList);
   $("list").addEventListener("keydown", function (e) { if (e.key === "Escape") closeList(); });
+  $("machine").addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && confirmState && !actionBusy) {
+      nextFocus = "act:" + confirmState.action;
+      confirmState = null;
+      actionError = null;
+      renderMachine();
+    }
+  });
   addEventListener("hashchange", function () { filter = readHash(); $("q").value = filter.q; render(); if (filter.machine) load(); });
 
   var menu = $("menu");
