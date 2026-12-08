@@ -3,7 +3,7 @@ import os from "node:os";
 import { type Context, Hono } from "hono";
 import type { ExternalIdpUser } from "../auth/external-idp.js";
 import type { InboundOAuthServer } from "../auth/oauth-server.js";
-import type { NodeRegistry } from "../hub/registry.js";
+import type { AdminActionResult, NodeRegistry } from "../hub/registry.js";
 import type { AuditLogger } from "../infra/audit.js";
 import { AuditFeed } from "./audit-feed.js";
 import { prefsOf } from "./request-prefs.js";
@@ -50,6 +50,28 @@ function isSecureRequest(c: Context): boolean {
   }
   try {
     return new URL(c.req.url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function getRequestOrigin(c: Context): string | null {
+  try {
+    const parsed = new URL(c.req.url);
+    const xfProto = c.req.header("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+    const proto = xfProto === "https" || xfProto === "http" ? `${xfProto}:` : parsed.protocol;
+    const xfHost = c.req.header("x-forwarded-host")?.split(",")[0]?.trim();
+    const host = xfHost || c.req.header("host")?.trim() || parsed.host;
+    return `${proto}//${host}`;
+  } catch {
+    return null;
+  }
+}
+
+function isSameOrigin(originHeader: string, expectedOrigin: string | null): boolean {
+  if (!expectedOrigin) return false;
+  try {
+    return new URL(originHeader).origin === expectedOrigin;
   } catch {
     return false;
   }
@@ -250,17 +272,25 @@ export class FleetDashboardUI {
   buildFleetPayload(node?: string): Record<string, unknown> {
     const stats: FleetDashboardStats = this.getStats ? this.getStats() : {};
     let nodes: Record<string, unknown>[] = [];
-    let defaultNode = "local";
+    let defaultNode: string | null = "local";
+    let totalNodes = 0;
+    let onlineCount = 0;
+    let pendingCount = 0;
 
     if (this.nodeRegistry?.enabled) {
-      const listed = this.nodeRegistry.listNodes();
+      const listed = this.nodeRegistry.listNodes({ includePending: true });
       nodes = listed.nodes || [];
-      defaultNode = listed.default_node || "local";
+      defaultNode = listed.default_node;
+      totalNodes = listed.total;
+      onlineCount = listed.online_count;
+      pendingCount = listed.pending_count;
     } else {
       nodes = [
         {
           id: "local",
           type: "local",
+          source: "static",
+          status: "active",
           online: true,
           is_default: true,
           description: `Local host (${os.hostname()})`,
@@ -274,12 +304,13 @@ export class FleetDashboardUI {
           capabilities: ["shell_exec", "shell_bg", "js_eval", "read_image", "host_status"],
         },
       ];
+      totalNodes = 1;
+      onlineCount = 1;
     }
 
-    const onlineCount = nodes.filter((n) => Boolean(n.online)).length;
     const localNode = this.nodeRegistry?.enabled
-      ? (this.nodeRegistry.localNodeId ?? defaultNode)
-      : defaultNode;
+      ? (this.nodeRegistry.localNodeId ?? defaultNode ?? "")
+      : (defaultNode ?? "local");
     const namesOf = (id: string) => (id === localNode ? [id, ""] : [id]);
     this.auditFeed.catchUp();
     nodes = nodes.map((n) => ({
@@ -287,6 +318,9 @@ export class FleetDashboardUI {
       last_used_at: this.auditFeed.lastUsed(namesOf(String(n.id))),
     }));
     const audit = this.auditFeed.list(node ? namesOf(node) : []);
+    const features = this.nodeRegistry?.enabled
+      ? this.nodeRegistry.getFeatures()
+      : { dynamic_nodes: false, enroll_enabled: false, enroll_auto_approve: false };
 
     return {
       ok: true,
@@ -294,8 +328,9 @@ export class FleetDashboardUI {
       hub: {
         enabled: Boolean(this.nodeRegistry?.enabled),
         default_node: defaultNode,
-        total_nodes: nodes.length,
+        total_nodes: totalNodes,
         online_nodes: onlineCount,
+        pending_nodes: pendingCount,
         hostname: os.hostname(),
         platform: process.platform,
         arch: process.arch,
@@ -306,8 +341,7 @@ export class FleetDashboardUI {
         shell: stats.shell ?? null,
         js_repl: stats.jsRepl ?? null,
         oauth: this.oauthProvider ? this.oauthProvider.getStats() : { enabled: false },
-        // The Node.js hub has no dynamic enrollment; the dashboard shows no management controls.
-        features: { dynamic_nodes: false, enroll_enabled: false, enroll_auto_approve: false },
+        features,
       },
       nodes,
       audit,
@@ -392,16 +426,98 @@ export class FleetDashboardUI {
       );
     });
 
+    const noStore = { "Cache-Control": "no-store" };
+
+    const authorizeAdminApi = (c: Context, mutating = false): Response | null => {
+      const bearerAuthed = Boolean(this.isAuthorized?.(c.req.header("authorization")));
+      const cookieAuthed = bearerAuthed ? false : this.isCookieAuthenticated(c);
+      if (!bearerAuthed && !cookieAuthed) {
+        return c.json({ ok: false, error: "Unauthorized" }, 401, noStore);
+      }
+      if (mutating && cookieAuthed && !bearerAuthed) {
+        const origin = c.req.header("origin");
+        if (origin && !isSameOrigin(origin, getRequestOrigin(c))) {
+          return c.json({ ok: false, error: "Cross-origin request rejected." }, 403, noStore);
+        }
+      }
+      return null;
+    };
+
+    const sendAdminResult = (c: Context, result: AdminActionResult): Response => {
+      if (!result.ok) {
+        const { status, ...body } = result;
+        return c.json(body, status as 400 | 403 | 404 | 409, noStore);
+      }
+      return c.json(result, 200, noStore);
+    };
+
     app.get("/api/fleet", (c) => {
       const authed =
         this.isCookieAuthenticated(c) ||
         Boolean(this.isAuthorized?.(c.req.header("authorization")));
       if (!authed) {
-        return c.json({ error: "Unauthorized" }, 401, { "Cache-Control": "no-store" });
+        return c.json({ error: "Unauthorized" }, 401, noStore);
       }
-      return c.json(this.buildFleetPayload(c.req.query("node")), 200, {
-        "Cache-Control": "no-store",
-      });
+      return c.json(this.buildFleetPayload(c.req.query("node")), 200, noStore);
+    });
+
+    app.get("/api/nodes", (c) => {
+      const denied = authorizeAdminApi(c, false);
+      if (denied) return denied;
+      if (!this.nodeRegistry?.enabled) {
+        return c.json({ ok: false, error: "Hub mode is not enabled." }, 404, noStore);
+      }
+      const listed = this.nodeRegistry.adminListNodes();
+      const localNode = this.nodeRegistry.localNodeId ?? listed.default_node ?? "";
+      const namesOf = (id: string) => (id === localNode ? [id, ""] : [id]);
+      this.auditFeed.catchUp();
+      return c.json(
+        {
+          ...listed,
+          nodes: listed.nodes.map((n) => ({
+            ...n,
+            last_used_at: this.auditFeed.lastUsed(namesOf(String(n.id))),
+          })),
+        },
+        200,
+        noStore,
+      );
+    });
+
+    app.post("/api/nodes/:id/approve", (c) => {
+      const denied = authorizeAdminApi(c, true);
+      if (denied) return denied;
+      if (!this.nodeRegistry?.enabled) {
+        return c.json({ ok: false, error: "Hub mode is not enabled." }, 404, noStore);
+      }
+      return sendAdminResult(c, this.nodeRegistry.approveNode(c.req.param("id")));
+    });
+
+    app.post("/api/nodes/:id/rotate-token", (c) => {
+      const denied = authorizeAdminApi(c, true);
+      if (denied) return denied;
+      if (!this.nodeRegistry?.enabled) {
+        return c.json({ ok: false, error: "Hub mode is not enabled." }, 404, noStore);
+      }
+      return sendAdminResult(c, this.nodeRegistry.rotateNodeToken(c.req.param("id")));
+    });
+
+    app.post("/api/nodes/:id/default", (c) => {
+      const denied = authorizeAdminApi(c, true);
+      if (denied) return denied;
+      if (!this.nodeRegistry?.enabled) {
+        return c.json({ ok: false, error: "Hub mode is not enabled." }, 404, noStore);
+      }
+      return sendAdminResult(c, this.nodeRegistry.setDefaultNode(c.req.param("id")));
+    });
+
+    app.delete("/api/nodes/:id", (c) => {
+      const denied = authorizeAdminApi(c, true);
+      if (denied) return denied;
+      if (!this.nodeRegistry?.enabled) {
+        return c.json({ ok: false, error: "Hub mode is not enabled." }, 404, noStore);
+      }
+      return sendAdminResult(c, this.nodeRegistry.removeNode(c.req.param("id")));
     });
 
     return app;

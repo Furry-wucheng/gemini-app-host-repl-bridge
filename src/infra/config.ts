@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { parseAutoApproveFlag, parseMaxDynamicNodes } from "../hub/enroll-core.js";
 
 const positiveInt = (fallback: number) =>
   z.preprocess(
@@ -43,6 +44,10 @@ const EnvSchema = z.object({
   HOST_REPL_LOCAL_NODE_DESC: z.string().optional(),
   HOST_REPL_PROBE_INTERVAL_MS: nonNegativeInt(30_000),
   HOST_REPL_PROBE_TIMEOUT_MS: positiveInt(4_000),
+  HOST_REPL_ENROLL_TOKEN: z.string().optional(),
+  HOST_REPL_ENROLL_AUTO_APPROVE: z.string().optional(),
+  HOST_REPL_MAX_DYNAMIC_NODES: z.string().optional(),
+  HOST_REPL_DYNAMIC_NODES_FILE: z.string().optional(),
   HOST_REPL_DIR: z.string().optional(),
   HOST_REPL_MCP_CONFIG: z.string().optional(),
   HOST_REPL_URL: z.string().optional(),
@@ -109,6 +114,10 @@ export interface AppConfig {
     localNodeDesc?: string;
     probeIntervalMs: number;
     probeTimeoutMs: number;
+    enrollToken?: string;
+    enrollAutoApprove: boolean;
+    maxDynamicNodes: number;
+    dynamicNodesPath: string;
   };
 }
 
@@ -182,6 +191,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       localNodeDesc: parsed.HOST_REPL_LOCAL_NODE_DESC?.trim() || undefined,
       probeIntervalMs: parsed.HOST_REPL_PROBE_INTERVAL_MS,
       probeTimeoutMs: parsed.HOST_REPL_PROBE_TIMEOUT_MS,
+      enrollToken: parsed.HOST_REPL_ENROLL_TOKEN?.trim() || undefined,
+      enrollAutoApprove: parseAutoApproveFlag(parsed.HOST_REPL_ENROLL_AUTO_APPROVE),
+      maxDynamicNodes: parseMaxDynamicNodes(parsed.HOST_REPL_MAX_DYNAMIC_NODES),
+      dynamicNodesPath:
+        parsed.HOST_REPL_DYNAMIC_NODES_FILE?.trim() || path.join(stateDir, "dynamic-nodes.json"),
     },
   };
 }

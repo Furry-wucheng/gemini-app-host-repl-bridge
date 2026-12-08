@@ -4,12 +4,23 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { AuditLogger } from "../infra/audit.js";
+import { buildLocalNodeConfig, type NodeConfig, parseNodesConfigFile } from "./config.js";
+import { DynamicNodeStore } from "./dynamic-store.js";
 import {
-  type AgentNodeConfig,
-  buildLocalNodeConfig,
-  type NodeConfig,
-  parseNodesConfigFile,
-} from "./config.js";
+  DEFAULT_AGENT_CAPABILITIES,
+  DEFAULT_MAX_DYNAMIC_NODES,
+  type DynamicNodeRecord,
+  extractBearerToken,
+  type HubFeatures,
+  MAX_ENROLL_BODY_BYTES,
+  mergeNodes,
+  type NodeSource,
+  type NodeStatus,
+  parseMaxDynamicNodes,
+  resolveDefaultNodeId,
+  timingSafeEqualUtf8,
+  validateEnrollRequest,
+} from "./enroll-core.js";
 import { HttpNodeExecutor } from "./http-node.js";
 import {
   DEFAULT_PROBE_INTERVAL_MS,
@@ -22,12 +33,14 @@ import { SshNodeExecutor } from "./ssh-node.js";
 
 const AGENT_HEARTBEAT_MS = 20_000;
 const DEFAULT_DISPATCH_TIMEOUT_MS = 60_000;
+const NO_STORE = { "Cache-Control": "no-store" } as const;
 
-function timingSafeEqualStr(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, "utf8");
-  const bufB = Buffer.from(b, "utf8");
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+function sha256Hex(input: string): string {
+  return crypto.createHash("sha256").update(input, "utf8").digest("hex");
+}
+
+function generateNodeToken(): string {
+  return `nt_${crypto.randomBytes(32).toString("base64url")}`;
 }
 
 export interface AgentMetadata {
@@ -40,6 +53,10 @@ export interface AgentMetadata {
   default_shell?: string;
   capabilities?: string[];
 }
+
+type MergedStaticNode = NodeConfig & { source: "static"; status: "active" };
+type MergedDynamicNode = DynamicNodeRecord & { source: "dynamic" };
+type MergedNodeConfig = MergedStaticNode | MergedDynamicNode;
 
 interface AgentConnection {
   info: AgentMetadata;
@@ -55,6 +72,10 @@ interface PendingAgentCall {
   reject: (err: Error) => void;
 }
 
+export type AdminActionResult =
+  | { ok: true; [key: string]: unknown }
+  | { ok: false; status: number; error: string };
+
 export interface NodeRegistryOptions {
   configPath?: string | null;
   hubMode?: boolean;
@@ -64,6 +85,10 @@ export interface NodeRegistryOptions {
   probeIntervalMs?: number;
   probeTimeoutMs?: number;
   auditLogger?: AuditLogger;
+  dynamicNodesPath?: string | null;
+  enrollToken?: string | null;
+  enrollAutoApprove?: boolean;
+  maxDynamicNodes?: number;
 }
 
 export class NodeRegistry {
@@ -72,7 +97,17 @@ export class NodeRegistry {
   public defaultNodeId: string | null = "local";
   public localNodeId: string | null = "local";
 
-  private nodes = new Map<string, NodeConfig>();
+  private staticNodes = new Map<string, NodeConfig>();
+  private staticDefaultNodeId: string | null = null;
+  private dynamicNodes = new Map<string, DynamicNodeRecord>();
+  private persistedDefaultNodeId: string | null = null;
+  private nodes = new Map<string, MergedNodeConfig>();
+
+  private readonly dynamicStore: DynamicNodeStore | null;
+  private readonly enrollToken: string | null;
+  private readonly enrollAutoApprove: boolean;
+  private readonly maxDynamicNodes: number;
+
   private readonly agentConnections = new Map<string, AgentConnection>();
   private readonly lastAgentInfo = new Map<string, AgentMetadata>();
   private readonly pendingAgentCalls = new Map<string, PendingAgentCall>();
@@ -100,12 +135,16 @@ export class NodeRegistry {
         : DEFAULT_PROBE_TIMEOUT_MS;
 
     this.configPath = opts.configPath || null;
+    this.enrollToken = opts.enrollToken?.trim() || null;
+    this.enrollAutoApprove = opts.enrollAutoApprove ?? true;
+    this.maxDynamicNodes = parseMaxDynamicNodes(opts.maxDynamicNodes ?? DEFAULT_MAX_DYNAMIC_NODES);
+    this.dynamicStore = opts.dynamicNodesPath ? new DynamicNodeStore(opts.dynamicNodesPath) : null;
 
     if (this.configPath) {
       const parsed = parseNodesConfigFile(this.configPath);
-      this.nodes = parsed.nodes;
+      this.staticNodes = parsed.nodes;
       this.localNodeId = parsed.localNodeId;
-      this.defaultNodeId = parsed.defaultNodeId;
+      this.staticDefaultNodeId = parsed.defaultNodeId;
       this.enabled = true;
     } else if (opts.hubMode) {
       const localCfg = buildLocalNodeConfig({
@@ -113,12 +152,92 @@ export class NodeRegistry {
         description: opts.localNodeDesc,
       });
       this.localNodeId = localCfg.id;
-      this.defaultNodeId = localCfg.id;
-      this.nodes.set(localCfg.id, localCfg);
+      this.staticDefaultNodeId = localCfg.id;
+      this.staticNodes.set(localCfg.id, localCfg);
       this.enabled = true;
     } else {
       this.enabled = false;
     }
+
+    if (this.enabled && this.dynamicStore) {
+      this.loadDynamicState();
+    }
+    this.rebuildMergedNodes();
+  }
+
+  private loadDynamicState(): void {
+    if (!this.dynamicStore) return;
+    const loaded = this.dynamicStore.load();
+    this.persistedDefaultNodeId = loaded.default_node;
+    this.dynamicNodes.clear();
+    for (const rec of loaded.nodes) {
+      this.dynamicNodes.set(rec.id, rec);
+    }
+    for (const [id, info] of Object.entries(loaded.node_info_cache)) {
+      if (this.dynamicNodes.has(id) && !this.lastAgentInfo.has(id)) {
+        this.lastAgentInfo.set(id, info);
+      }
+    }
+  }
+
+  private persistDynamicState(): void {
+    if (!this.dynamicStore) return;
+    const nodeInfoCache: Record<string, AgentMetadata> = {};
+    for (const id of this.dynamicNodes.keys()) {
+      const info = this.lastAgentInfo.get(id);
+      if (info && Object.keys(info).length > 0) {
+        nodeInfoCache[id] = info;
+      }
+    }
+    this.dynamicStore.save({
+      version: 1,
+      default_node: this.persistedDefaultNodeId,
+      nodes: Array.from(this.dynamicNodes.values()),
+      node_info_cache: nodeInfoCache,
+    });
+  }
+
+  private rebuildMergedNodes(): void {
+    const merged = mergeNodes(
+      Array.from(this.staticNodes.values()).map((n) => ({ ...n, status: "active" as const })),
+      this.dynamicNodes.values(),
+    );
+    this.nodes = merged as Map<string, MergedNodeConfig>;
+
+    const activeNodeIds: string[] = [];
+    for (const [id, cfg] of this.nodes.entries()) {
+      if (cfg.status !== "pending") {
+        activeNodeIds.push(id);
+      }
+    }
+
+    this.defaultNodeId = resolveDefaultNodeId({
+      persistedDefault: this.persistedDefaultNodeId,
+      staticDefault: this.staticDefaultNodeId,
+      activeNodeIds,
+    });
+  }
+
+  getFeatures(): HubFeatures {
+    return {
+      dynamic_nodes: Boolean(this.enabled && this.dynamicStore),
+      enroll_enabled: Boolean(this.enabled && this.dynamicStore && this.enrollToken),
+      enroll_auto_approve: this.enrollAutoApprove,
+    };
+  }
+
+  private closeAgentConnection(nodeId: string): void {
+    const conn = this.agentConnections.get(nodeId);
+    if (conn) {
+      conn.close();
+      this.agentConnections.delete(nodeId);
+    }
+  }
+
+  private static tokenSignature(cfg: MergedNodeConfig | undefined): string | null {
+    if (cfg?.type !== "agent") return null;
+    if (cfg.source === "static") return `static:${cfg.token}`;
+    return `dynamic:${cfg.token_hash}:${cfg.status}`;
   }
 
   reload(): {
@@ -136,28 +255,25 @@ export class NodeRegistry {
     const prevNodes = this.nodes;
     const next = parseNodesConfigFile(this.configPath);
 
+    this.staticNodes = next.nodes;
+    this.localNodeId = next.localNodeId;
+    this.staticDefaultNodeId = next.defaultNodeId;
+    this.rebuildMergedNodes();
+
     const added: string[] = [];
     const removed: string[] = [];
-    for (const id of next.nodes.keys()) {
+    for (const id of this.nodes.keys()) {
       if (!prevNodes.has(id)) added.push(id);
     }
     for (const id of prevNodes.keys()) {
-      if (!next.nodes.has(id)) removed.push(id);
+      if (!this.nodes.has(id)) removed.push(id);
     }
 
-    this.nodes = next.nodes;
-    this.localNodeId = next.localNodeId;
-    this.defaultNodeId = next.defaultNodeId;
-
-    // Disconnect only agents that were removed or had their token rotated
+    // Disconnect only agents that were removed or had their token/status changed
     for (const [id, conn] of this.agentConnections.entries()) {
-      const nextCfg = this.nodes.get(id);
-      const prevCfg = prevNodes.get(id);
-      const tokenChanged =
-        nextCfg?.type !== "agent" ||
-        prevCfg?.type !== "agent" ||
-        !timingSafeEqualStr(prevCfg.token, nextCfg.token);
-      if (tokenChanged) {
+      const prevSig = NodeRegistry.tokenSignature(prevNodes.get(id));
+      const nextSig = NodeRegistry.tokenSignature(this.nodes.get(id));
+      if (!nextSig || !prevSig || !timingSafeEqualUtf8(prevSig, nextSig)) {
         conn.close();
         this.agentConnections.delete(id);
         this.lastAgentInfo.delete(id);
@@ -197,9 +313,16 @@ export class NodeRegistry {
     if (!target) {
       throw new Error("No target node specified and no default_node configured.");
     }
-    if (!this.nodes.has(target)) {
-      const available = Array.from(this.nodes.keys()).join(", ");
+    const cfg = this.nodes.get(target);
+    if (!cfg) {
+      const available = Array.from(this.nodes.entries())
+        .filter(([, n]) => n.status !== "pending")
+        .map(([id]) => id)
+        .join(", ");
       throw new Error(`Unknown node '${target}'. Available nodes: ${available || "(none)"}`);
+    }
+    if (cfg.status === "pending") {
+      throw new Error(`Node '${target}' is pending approval.`);
     }
     return target;
   }
@@ -208,13 +331,31 @@ export class NodeRegistry {
     return Boolean(this.localNodeId && nodeId === this.localNodeId);
   }
 
-  listNodes() {
+  listNodes(opts: { includePending?: boolean } = {}) {
+    const includePending = opts.includePending ?? false;
     const list: Record<string, unknown>[] = [];
+    let totalActive = 0;
+    let onlineActive = 0;
+    let pendingCount = 0;
+
     for (const [id, cfg] of this.nodes.entries()) {
+      const source: NodeSource = cfg.source;
+      const status: NodeStatus = cfg.status;
+      const isPending = status === "pending";
+
+      if (isPending) {
+        pendingCount++;
+        if (!includePending) continue;
+      }
+
       if (cfg.type === "local") {
+        totalActive++;
+        onlineActive++;
         list.push({
           id,
           type: "local",
+          source,
+          status: "active",
           online: true,
           is_default: id === this.defaultNodeId,
           description: cfg.description,
@@ -224,21 +365,28 @@ export class NodeRegistry {
           hostname: os.hostname(),
           node_version: process.version,
           default_shell: this.localDefaultShell,
-          capabilities: ["shell_exec", "shell_bg", "js_eval", "read_image", "host_status"],
+          capabilities: [...DEFAULT_AGENT_CAPABILITIES],
         });
       } else if (cfg.type === "agent") {
         const conn = this.agentConnections.get(id);
+        const online = Boolean(conn);
+        if (!isPending) {
+          totalActive++;
+          if (online) onlineActive++;
+        }
         const info = conn?.info || this.lastAgentInfo.get(id) || null;
         const caps =
           Array.isArray(info?.capabilities) && info.capabilities.length > 0
             ? info.capabilities
             : Array.isArray(cfg.capabilities) && cfg.capabilities.length > 0
               ? cfg.capabilities
-              : ["shell_exec", "shell_bg", "js_eval", "read_image", "host_status"];
+              : [...DEFAULT_AGENT_CAPABILITIES];
         list.push({
           id,
           type: "agent",
-          online: Boolean(conn),
+          source,
+          status,
+          online,
           is_default: id === this.defaultNodeId,
           description: cfg.description,
           tags: cfg.tags,
@@ -252,10 +400,15 @@ export class NodeRegistry {
         });
       } else if (cfg.type === "http") {
         const probe = this.probeStatus.get(id);
+        const online = probe ? probe.online : true;
+        totalActive++;
+        if (online) onlineActive++;
         list.push({
           id,
           type: "http",
-          online: probe ? probe.online : true,
+          source,
+          status: "active",
+          online,
           is_default: id === this.defaultNodeId,
           description: cfg.description,
           tags: cfg.tags,
@@ -263,14 +416,19 @@ export class NodeRegistry {
           last_checked_at: probe?.checkedAt || null,
           latency_ms: probe?.online ? probe.latencyMs : null,
           probe_error: probe && !probe.online ? probe.error : null,
-          capabilities: ["shell_exec", "shell_bg", "js_eval", "read_image", "host_status"],
+          capabilities: [...DEFAULT_AGENT_CAPABILITIES],
         });
       } else if (cfg.type === "ssh") {
         const probe = this.probeStatus.get(id);
+        const online = probe ? probe.online : true;
+        totalActive++;
+        if (online) onlineActive++;
         list.push({
           id,
           type: "ssh",
-          online: probe ? probe.online : true,
+          source,
+          status: "active",
+          online,
           is_default: id === this.defaultNodeId,
           description: cfg.description,
           tags: cfg.tags,
@@ -283,11 +441,141 @@ export class NodeRegistry {
         });
       }
     }
+
     return {
       default_node: this.defaultNodeId,
-      total: list.length,
-      online_count: list.filter((n) => n.online).length,
+      total: totalActive,
+      online_count: onlineActive,
+      pending_count: pendingCount,
       nodes: list,
+    };
+  }
+
+  adminListNodes() {
+    const listed = this.listNodes({ includePending: true });
+    return {
+      ok: true,
+      default_node: listed.default_node,
+      total_nodes: listed.total,
+      online_nodes: listed.online_count,
+      pending_nodes: listed.pending_count,
+      max_dynamic_nodes: this.maxDynamicNodes,
+      dynamic_count: this.dynamicNodes.size,
+      features: this.getFeatures(),
+      nodes: listed.nodes,
+    };
+  }
+
+  approveNode(nodeId: string): AdminActionResult {
+    if (!this.dynamicStore) {
+      return { ok: false, status: 403, error: "Dynamic node management is not enabled." };
+    }
+    const cfg = this.nodes.get(nodeId);
+    if (!cfg) {
+      return { ok: false, status: 404, error: `Unknown node '${nodeId}'.` };
+    }
+    if (cfg.source === "static") {
+      return { ok: false, status: 400, error: "Static nodes cannot be modified dynamically." };
+    }
+    const rec = this.dynamicNodes.get(nodeId);
+    if (!rec) {
+      return { ok: false, status: 404, error: `Unknown node '${nodeId}'.` };
+    }
+    if (rec.status === "pending") {
+      rec.status = "active";
+      rec.updated_at = Date.now();
+      this.rebuildMergedNodes();
+      this.persistDynamicState();
+      this.auditLogger?.write({ event: "node_approved", node: nodeId });
+    }
+    return {
+      ok: true,
+      node_id: nodeId,
+      status: "active",
+      default_node: this.defaultNodeId,
+    };
+  }
+
+  rotateNodeToken(nodeId: string): AdminActionResult {
+    if (!this.dynamicStore) {
+      return { ok: false, status: 403, error: "Dynamic node management is not enabled." };
+    }
+    const cfg = this.nodes.get(nodeId);
+    if (!cfg) {
+      return { ok: false, status: 404, error: `Unknown node '${nodeId}'.` };
+    }
+    if (cfg.source === "static") {
+      return { ok: false, status: 400, error: "Static nodes cannot be modified dynamically." };
+    }
+    const rec = this.dynamicNodes.get(nodeId);
+    if (!rec) {
+      return { ok: false, status: 404, error: `Unknown node '${nodeId}'.` };
+    }
+
+    const newToken = generateNodeToken();
+    rec.token_hash = sha256Hex(newToken);
+    rec.updated_at = Date.now();
+    this.rebuildMergedNodes();
+    this.persistDynamicState();
+    this.closeAgentConnection(nodeId);
+    this.auditLogger?.write({ event: "node_token_rotated", node: nodeId });
+    return {
+      ok: true,
+      node_id: nodeId,
+      node_token: newToken,
+    };
+  }
+
+  removeNode(nodeId: string): AdminActionResult {
+    if (!this.dynamicStore) {
+      return { ok: false, status: 403, error: "Dynamic node management is not enabled." };
+    }
+    const cfg = this.nodes.get(nodeId);
+    if (!cfg) {
+      return { ok: false, status: 404, error: `Unknown node '${nodeId}'.` };
+    }
+    if (cfg.source === "static") {
+      return { ok: false, status: 400, error: "Static nodes cannot be modified dynamically." };
+    }
+    this.dynamicNodes.delete(nodeId);
+    this.lastAgentInfo.delete(nodeId);
+    if (this.persistedDefaultNodeId === nodeId) {
+      this.persistedDefaultNodeId = null;
+    }
+    this.rebuildMergedNodes();
+    this.persistDynamicState();
+    this.closeAgentConnection(nodeId);
+    this.auditLogger?.write({ event: "node_removed", node: nodeId });
+    return {
+      ok: true,
+      node_id: nodeId,
+      removed: true,
+      default_node: this.defaultNodeId,
+    };
+  }
+
+  setDefaultNode(nodeId: string): AdminActionResult {
+    if (!this.dynamicStore) {
+      return { ok: false, status: 403, error: "Dynamic node management is not enabled." };
+    }
+    const cfg = this.nodes.get(nodeId);
+    if (!cfg) {
+      return { ok: false, status: 404, error: `Unknown node '${nodeId}'.` };
+    }
+    if (cfg.status === "pending") {
+      return {
+        ok: false,
+        status: 409,
+        error: "Pending node cannot be set as default before approval.",
+      };
+    }
+    this.persistedDefaultNodeId = nodeId;
+    this.defaultNodeId = nodeId;
+    this.persistDynamicState();
+    this.auditLogger?.write({ event: "default_node_changed", node: nodeId });
+    return {
+      ok: true,
+      default_node: nodeId,
     };
   }
 
@@ -298,6 +586,7 @@ export class NodeRegistry {
       default_node: info.default_node,
       total_nodes: info.total,
       online_nodes: info.online_count,
+      pending_nodes: info.pending_count,
       connected_agents: Array.from(this.agentConnections.keys()),
     };
   }
@@ -305,36 +594,155 @@ export class NodeRegistry {
   private authenticateAgent(
     authHeader: string | undefined,
     requestedIdHeader: string | undefined,
-  ): AgentNodeConfig | null {
-    if (!authHeader?.startsWith("Bearer ")) return null;
-    const token = authHeader.slice(7).trim();
-    if (!token) return null;
+  ):
+    | { status: "ok"; id: string; cfg: MergedNodeConfig }
+    | { status: "pending"; id: string }
+    | { status: "unauthorized" } {
+    const token = extractBearerToken(authHeader);
+    if (!token) return { status: "unauthorized" };
+
+    let presentedHash: string | null = null;
+    const matchNode = (cfg: MergedNodeConfig): boolean => {
+      if (cfg.type !== "agent") return false;
+      if (cfg.source === "static") {
+        return timingSafeEqualUtf8(token, cfg.token);
+      }
+      if (presentedHash === null) {
+        presentedHash = sha256Hex(token);
+      }
+      return timingSafeEqualUtf8(presentedHash, cfg.token_hash);
+    };
 
     const requestedId = requestedIdHeader?.trim() || null;
     if (requestedId) {
       const cfg = this.nodes.get(requestedId);
-      if (cfg && cfg.type === "agent" && timingSafeEqualStr(token, cfg.token)) {
-        return cfg;
+      if (cfg && matchNode(cfg)) {
+        if (cfg.status === "pending") {
+          return { status: "pending", id: cfg.id };
+        }
+        return { status: "ok", id: cfg.id, cfg };
       }
-      return null;
+      return { status: "unauthorized" };
     }
 
     for (const cfg of this.nodes.values()) {
-      if (cfg.type === "agent" && timingSafeEqualStr(token, cfg.token)) {
-        return cfg;
+      if (matchNode(cfg)) {
+        if (cfg.status === "pending") {
+          return { status: "pending", id: cfg.id };
+        }
+        return { status: "ok", id: cfg.id, cfg };
       }
     }
-    return null;
+    return { status: "unauthorized" };
   }
 
   createRoutes(): Hono {
     const app = new Hono();
 
+    app.post("/agent/register", async (c) => {
+      if (!this.enrollToken || !this.dynamicStore) {
+        return c.json(
+          { ok: false, error: "Dynamic host enrollment is not enabled on this hub." },
+          403,
+          NO_STORE,
+        );
+      }
+      const presented = extractBearerToken(c.req.header("authorization"));
+      if (!presented || !timingSafeEqualUtf8(presented, this.enrollToken)) {
+        return c.json({ ok: false, error: "Unauthorized enrollment token." }, 401, NO_STORE);
+      }
+
+      const contentLength = Number(c.req.header("content-length"));
+      if (Number.isFinite(contentLength) && contentLength > MAX_ENROLL_BODY_BYTES) {
+        return c.json({ ok: false, error: "Enrollment payload too large." }, 413, NO_STORE);
+      }
+
+      const rawText = await c.req.text();
+      if (Buffer.byteLength(rawText, "utf8") > MAX_ENROLL_BODY_BYTES) {
+        return c.json({ ok: false, error: "Enrollment payload too large." }, 413, NO_STORE);
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        return c.json({ ok: false, error: "Invalid JSON body." }, 400, NO_STORE);
+      }
+
+      const validated = validateEnrollRequest(parsed);
+      if (!validated.ok) {
+        return c.json({ ok: false, error: validated.error }, validated.status as 400, NO_STORE);
+      }
+
+      const { nodeId, description, tags, capabilities, info } = validated.value;
+      if (this.nodes.has(nodeId)) {
+        return c.json(
+          { ok: false, error: `Node '${nodeId}' is already registered.` },
+          409,
+          NO_STORE,
+        );
+      }
+      if (this.dynamicNodes.size >= this.maxDynamicNodes) {
+        return c.json(
+          { ok: false, error: `Dynamic node limit reached (${this.maxDynamicNodes}).` },
+          429,
+          NO_STORE,
+        );
+      }
+
+      const nodeToken = generateNodeToken();
+      const tokenHash = sha256Hex(nodeToken);
+      const status: NodeStatus = this.enrollAutoApprove ? "active" : "pending";
+      const now = Date.now();
+
+      const record: DynamicNodeRecord = {
+        id: nodeId,
+        type: "agent",
+        status,
+        token_hash: tokenHash,
+        description,
+        tags,
+        capabilities,
+        created_at: now,
+        updated_at: now,
+      };
+      this.dynamicNodes.set(nodeId, record);
+      if (Object.keys(info).length > 0) {
+        this.lastAgentInfo.set(nodeId, info as AgentMetadata);
+      }
+      this.rebuildMergedNodes();
+      this.persistDynamicState();
+
+      this.auditLogger?.write({
+        event: "node_registered",
+        node: nodeId,
+        status,
+        platform: typeof info.platform === "string" ? info.platform : null,
+        hostname: typeof info.hostname === "string" ? info.hostname : null,
+      });
+
+      return c.json(
+        {
+          ok: true,
+          node_id: nodeId,
+          node_token: nodeToken,
+          status,
+          transport: "sse",
+        },
+        201,
+        NO_STORE,
+      );
+    });
+
     app.get("/agent/stream", (c) => {
-      const cfg = this.authenticateAgent(c.req.header("authorization"), c.req.header("x-node-id"));
-      if (!cfg) {
+      const auth = this.authenticateAgent(c.req.header("authorization"), c.req.header("x-node-id"));
+      if (auth.status === "pending") {
+        return c.text("Agent node is pending approval", 403);
+      }
+      if (auth.status !== "ok") {
         return c.text("Unauthorized agent", 401);
       }
+      const cfg = auth.cfg;
 
       let info: AgentMetadata = {};
       const rawInfo = c.req.header("x-node-info");
@@ -384,6 +792,13 @@ export class NodeRegistry {
         this.agentConnections.set(cfg.id, conn);
         if (Object.keys(info).length > 0) {
           this.lastAgentInfo.set(cfg.id, info);
+          if (cfg.source === "dynamic") {
+            try {
+              this.persistDynamicState();
+            } catch {
+              // ignore non-fatal info cache persistence error
+            }
+          }
         }
 
         this.auditLogger?.write({
@@ -432,10 +847,14 @@ export class NodeRegistry {
     });
 
     app.post("/agent/result", async (c) => {
-      const cfg = this.authenticateAgent(c.req.header("authorization"), c.req.header("x-node-id"));
-      if (!cfg) {
+      const auth = this.authenticateAgent(c.req.header("authorization"), c.req.header("x-node-id"));
+      if (auth.status === "pending") {
+        return c.text("Agent node is pending approval", 403);
+      }
+      if (auth.status !== "ok") {
         return c.text("Unauthorized agent", 401);
       }
+      const cfg = auth.cfg;
 
       let payload: { req_id?: string; ok?: boolean; mcpResult?: CallToolResult; error?: string };
       try {
@@ -468,8 +887,11 @@ export class NodeRegistry {
     if (!cfg) {
       throw new Error(`Unknown node: ${nodeId}`);
     }
+    if (cfg.status === "pending") {
+      throw new Error(`Node '${nodeId}' is pending approval.`);
+    }
     if (cfg.type === "agent") {
-      return this.dispatchAgent(cfg, toolName, args);
+      return this.dispatchAgent(cfg.id, toolName, args);
     }
     if (cfg.type === "http") {
       return this.httpExecutor.executeTool(cfg, toolName, args);
@@ -481,13 +903,13 @@ export class NodeRegistry {
   }
 
   private dispatchAgent(
-    cfg: AgentNodeConfig,
+    nodeId: string,
     toolName: string,
     args: Record<string, unknown>,
   ): Promise<CallToolResult> {
-    const conn = this.agentConnections.get(cfg.id);
+    const conn = this.agentConnections.get(nodeId);
     if (!conn) {
-      return Promise.reject(new Error(`Agent node '${cfg.id}' is currently offline.`));
+      return Promise.reject(new Error(`Agent node '${nodeId}' is currently offline.`));
     }
 
     const reqId = `req_${crypto.randomBytes(8).toString("hex")}`;
@@ -499,11 +921,11 @@ export class NodeRegistry {
     return new Promise<CallToolResult>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingAgentCalls.delete(reqId);
-        reject(new Error(`Timed out waiting for agent node '${cfg.id}' (${timeoutMs}ms)`));
+        reject(new Error(`Timed out waiting for agent node '${nodeId}' (${timeoutMs}ms)`));
       }, timeoutMs);
 
       this.pendingAgentCalls.set(reqId, {
-        nodeId: cfg.id,
+        nodeId,
         timer,
         resolve: (payload) => {
           if (payload.error) {
@@ -512,7 +934,7 @@ export class NodeRegistry {
               content: [
                 {
                   type: "text",
-                  text: JSON.stringify({ ok: false, node: cfg.id, error: payload.error }, null, 2),
+                  text: JSON.stringify({ ok: false, node: nodeId, error: payload.error }, null, 2),
                 },
               ],
             });
@@ -521,7 +943,7 @@ export class NodeRegistry {
           resolve(
             payload.mcpResult ?? {
               isError: false,
-              content: [{ type: "text", text: JSON.stringify({ ok: true, node: cfg.id }) }],
+              content: [{ type: "text", text: JSON.stringify({ ok: true, node: nodeId }) }],
             },
           );
         },
@@ -532,7 +954,7 @@ export class NodeRegistry {
         clearTimeout(timer);
         this.pendingAgentCalls.delete(reqId);
         const msg = err instanceof Error ? err.message : String(err);
-        reject(new Error(`Failed to send call to agent node '${cfg.id}': ${msg}`));
+        reject(new Error(`Failed to send call to agent node '${nodeId}': ${msg}`));
       });
     });
   }

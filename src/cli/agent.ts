@@ -65,6 +65,7 @@ export interface StoredAgentCredential {
   nodeId: string;
   nodeToken: string;
   status: NodeStatus;
+  transport?: "ws" | "sse";
   /** ISO timestamp. */
   registeredAt: string;
 }
@@ -132,11 +133,14 @@ function readCredentialEntries(filePath: string): StoredAgentCredential[] {
     const rec = e as Record<string, unknown>;
     if (!isNonEmptyString(rec.hubUrl) || !isNonEmptyString(rec.nodeId)) continue;
     if (!isNonEmptyString(rec.nodeToken)) continue;
+    const transportHint =
+      rec.transport === "sse" || rec.transport === "ws" ? rec.transport : undefined;
     out.push({
       hubUrl: rec.hubUrl,
       nodeId: rec.nodeId,
       nodeToken: rec.nodeToken,
       status: normalizeStatus(rec.status),
+      ...(transportHint ? { transport: transportHint } : {}),
       registeredAt: typeof rec.registeredAt === "string" ? rec.registeredAt : "",
     });
   }
@@ -258,6 +262,7 @@ export interface ResolvedAgentCredentials {
   nodeId: string | undefined;
   nodeToken: string;
   status: NodeStatus;
+  transport?: "ws" | "sse";
   enrolled: boolean;
   source: AgentCredentialSource;
 }
@@ -334,6 +339,7 @@ export async function resolveOrEnrollAgentCredentials(
         nodeId: stored.nodeId,
         nodeToken: stored.nodeToken,
         status: stored.status,
+        ...(stored.transport ? { transport: stored.transport } : {}),
         enrolled: false,
         source: "stored",
       };
@@ -414,6 +420,8 @@ export async function resolveOrEnrollAgentCredentials(
   const nodeId = body.node_id.trim();
   const nodeToken = body.node_token.trim();
   const status = normalizeStatus(body.status);
+  const transportHint =
+    body.transport === "sse" || body.transport === "ws" ? body.transport : undefined;
 
   if (opts.credentialsPath) {
     saveAgentCredential(opts.credentialsPath, {
@@ -421,11 +429,19 @@ export async function resolveOrEnrollAgentCredentials(
       nodeId,
       nodeToken,
       status,
+      ...(transportHint ? { transport: transportHint } : {}),
       registeredAt: new Date().toISOString(),
     });
   }
 
-  return { nodeId, nodeToken, status, enrolled: true, source: "enrolled" };
+  return {
+    nodeId,
+    nodeToken,
+    status,
+    ...(transportHint ? { transport: transportHint } : {}),
+    enrolled: true,
+    source: "enrolled",
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -778,7 +794,11 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
 
     if (!res.ok) {
       const txt = await res.text().catch(() => "");
-      throw new Error(`HTTP ${res.status}: ${txt.trim() || res.statusText}`);
+      const err = new Error(`HTTP ${res.status}: ${txt.trim() || res.statusText}`) as Error & {
+        httpStatus?: number;
+      };
+      err.httpStatus = res.status;
+      throw err;
     }
     if (!res.body) {
       throw new Error("Empty response stream from hub");
@@ -894,9 +914,28 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
       }
     } catch (err) {
       if (stopped) break;
-      console.error(
-        `[host-repl-agent] connection error: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      const httpStatus = (err as { httpStatus?: number })?.httpStatus;
+      if (httpStatus === 403) {
+        backoffMs = awaitingApproval
+          ? Math.min(slowMaxBackoffMs, Math.max(backoffMs, pendingRetryMs))
+          : pendingRetryMs;
+        awaitingApproval = true;
+        console.warn(
+          `[host-repl-agent] node ${nodeLabel} is pending approval on the hub; approve it in the Hub dashboard. Retrying in ${fmtSeconds(backoffMs)}...`,
+        );
+      } else if (httpStatus === 401) {
+        backoffMs = revoked
+          ? Math.min(slowMaxBackoffMs, Math.max(backoffMs, revokedRetryMs))
+          : revokedRetryMs;
+        revoked = true;
+        console.warn(
+          `[host-repl-agent] node ${nodeLabel} was rejected by the hub (HTTP 401 / token revoked or rotated). Retrying in ${fmtSeconds(backoffMs)}...`,
+        );
+      } else {
+        console.error(
+          `[host-repl-agent] connection error: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
 
     if (stopped) break;
@@ -1048,11 +1087,16 @@ async function main(): Promise<void> {
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));
 
+  const effectiveTransport: AgentTransportMode =
+    transport === "auto" && resolved.transport
+      ? resolved.transport
+      : (transport as AgentTransportMode);
+
   await runAgentClient({
     hubUrl,
     nodeToken: resolved.nodeToken,
     nodeId: resolved.nodeId,
-    transport,
+    transport: effectiveTransport,
     callTool,
     defaultShell: shellRuntime.getStats().default_shell,
     signal: controller.signal,

@@ -75,6 +75,10 @@ const nodeRegistry = new NodeRegistry({
   probeIntervalMs: config.hub.probeIntervalMs,
   probeTimeoutMs: config.hub.probeTimeoutMs,
   auditLogger,
+  dynamicNodesPath: config.hub.dynamicNodesPath,
+  enrollToken: config.hub.enrollToken,
+  enrollAutoApprove: config.hub.enrollAutoApprove,
+  maxDynamicNodes: config.hub.maxDynamicNodes,
 });
 
 const bgWakeManager = new BgWakeManager({ auditLogger });
