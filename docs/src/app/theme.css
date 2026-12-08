@@ -1,0 +1,644 @@
+/*
+ * The documentation site, on the hub's desk. Every colour here is one of the hub's (src/lib/desk.ts
+ * brings them in), so light and dark are the hub's too. Reading comes first: the wall is for finding
+ * your way, the desk is for text. DESIGN.md has the reasoning.
+ */
+
+:root,
+.dark {
+  /* The screens of the devices are lit at night. One as wide as the page would be too bright. */
+  --terminal: color-mix(in srgb, var(--screen) 45%, var(--bezel));
+
+  --font-sans: var(--sans);
+  --font-mono: var(--mono);
+
+  --color-fd-background: var(--desk);
+  --color-fd-foreground: var(--ink);
+  --color-fd-muted: var(--field);
+  --color-fd-muted-foreground: var(--ink-2);
+  --color-fd-popover: var(--desk);
+  --color-fd-popover-foreground: var(--ink);
+  --color-fd-card: var(--field);
+  --color-fd-card-foreground: var(--ink);
+  --color-fd-border: var(--line);
+  --color-fd-primary: var(--ink);
+  --color-fd-primary-foreground: var(--desk);
+  --color-fd-secondary: var(--field);
+  --color-fd-secondary-foreground: var(--ink);
+  --color-fd-accent: var(--field-press);
+  --color-fd-accent-foreground: var(--ink);
+  --color-fd-ring: var(--accent);
+  --color-fd-info: var(--accent);
+  --color-fd-warning: var(--warn);
+  --color-fd-error: var(--warn);
+}
+
+/* What you find your way with is on the wall. */
+#nd-nav,
+#nd-subnav,
+#nd-sidebar,
+#nd-sidebar-mobile,
+[data-sidebar-panel],
+[data-toc-popover] {
+  --color-fd-background: var(--wall);
+  --color-fd-card: var(--wall);
+  --color-fd-muted: var(--wall);
+  --color-fd-muted-foreground: var(--ink-wall);
+  --color-fd-secondary: var(--wall);
+  --color-fd-accent: var(--wall-press);
+  --color-fd-border: transparent;
+}
+
+html,
+body {
+  overflow-x: clip;
+}
+html {
+  scrollbar-color: var(--metal) transparent;
+}
+body {
+  overflow-wrap: break-word;
+}
+::selection {
+  background: var(--accent);
+  color: var(--desk);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- bars ---------- */
+
+#nd-nav > div,
+#nd-subnav,
+[data-toc-popover] > header {
+  border: 0;
+  background: var(--wall);
+  backdrop-filter: none;
+  box-shadow: none;
+}
+#nd-nav > div {
+  border-radius: 0;
+}
+@media (max-width: 63.9375rem) {
+  #nd-nav > div:has([aria-expanded="true"]) {
+    border-radius: 0 0 1rem 1rem;
+    box-shadow: 0 1px 2px var(--shadow), 0 12px 32px var(--shadow);
+  }
+}
+#nd-nav nav {
+  max-width: calc(var(--page) + 2 * var(--gutter));
+  height: 4.25rem;
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+#nd-nav {
+  height: 4.25rem;
+}
+#nd-nav nav > a:first-child,
+#nd-subnav > a:first-child {
+  font-size: var(--t-lg);
+  font-weight: 600;
+}
+#nd-nav :is(a, button),
+#nd-subnav :is(a, button) {
+  color: var(--ink);
+}
+#nd-nav ul a[data-active="false"] {
+  color: var(--ink-wall);
+}
+@media (hover: hover) {
+  #nd-nav ul a:hover {
+    color: var(--ink);
+  }
+}
+
+[data-search-full] {
+  min-height: 2.5rem;
+  border: 0;
+  border-radius: 1.25rem;
+  background: var(--desk);
+  color: var(--ink-2);
+  padding-inline: 0.875rem 0.625rem;
+}
+[data-search-full] kbd {
+  border: 0;
+  border-radius: 0.375rem;
+  background: var(--field);
+  font-family: var(--sans);
+  font-size: 0.75rem;
+}
+
+.night {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+.night svg {
+  width: 1.375rem;
+  height: 1.375rem;
+}
+.night .cord {
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.night .shade {
+  fill: currentColor;
+}
+.night .bulb {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+.night[aria-pressed="true"] .bulb {
+  fill: var(--lamp);
+  stroke: var(--lamp);
+}
+@media (hover: hover) {
+  .night:hover {
+    background: var(--wall-press);
+  }
+}
+
+/* ---------- the sidebar: a wall, with a strip of desk at its foot ---------- */
+
+#nd-sidebar {
+  border: 0;
+}
+#nd-sidebar[data-hovered="true"],
+[data-sidebar-panel] {
+  box-shadow: 0 1px 2px var(--shadow), 0 12px 32px var(--shadow);
+}
+#nd-sidebar :is(a, button)[data-active],
+#nd-sidebar-mobile a[data-active] {
+  border-radius: 0.75rem;
+  padding-block: 0.4375rem;
+  padding-inline-end: 0.625rem;
+}
+#nd-sidebar a[data-active="true"],
+#nd-sidebar-mobile a[data-active="true"] {
+  background: var(--ink);
+  color: var(--desk);
+}
+#nd-sidebar p,
+#nd-sidebar-mobile p {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+#nd-sidebar > div:has(> .corner) {
+  position: relative;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 4rem;
+  margin-top: 4.75rem;
+  padding: 0.5rem 1rem;
+  background: var(--desk);
+}
+/* In a wide window the wall goes on to the left of the sidebar, and so does the desk. */
+#nd-sidebar[data-collapsed="false"] > div:has(> .corner)::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 100%;
+  width: 50vw;
+  background: var(--desk);
+}
+#nd-sidebar > div:has(> .corner) > div:not(.corner) {
+  border: 0;
+  padding: 0;
+  background: none;
+}
+#nd-sidebar > div:has(> .corner) > button {
+  flex: 1;
+  margin: 0;
+  border: 0;
+  border-radius: 1.25rem;
+  background: none;
+}
+#nd-sidebar > div:has(> .corner) :is(a, button) {
+  border-radius: 1.25rem;
+  color: var(--ink-2);
+}
+@media (hover: hover) {
+  #nd-sidebar > div:has(> .corner) :is(a, button):hover {
+    background: var(--field);
+    color: var(--ink);
+  }
+}
+.corner {
+  --u: 0.46;
+  position: absolute;
+  inset-inline-end: 1.25rem;
+  bottom: 100%;
+  display: flex;
+  align-items: end;
+  gap: 0.5rem;
+}
+#nd-sidebar-mobile div:has(> .corner) {
+  position: relative;
+  min-height: 2rem;
+  margin-top: 4.75rem;
+  border: 0;
+  background: var(--desk);
+}
+/* A short window is for the list of pages. */
+@media (max-height: 44rem) {
+  .corner {
+    display: none;
+  }
+  #nd-sidebar > div:has(> .corner),
+  #nd-sidebar-mobile div:has(> .corner) {
+    margin-top: 0.5rem;
+  }
+}
+
+/* ---------- the top of a page: its title on the wall, and something standing on the desk ---------- */
+
+#nd-page {
+  padding-top: 0;
+}
+.band {
+  --u: 0.36;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0 2rem;
+  margin-bottom: 1.5rem;
+}
+.band::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 -100vw;
+  background: var(--wall);
+}
+.band > .title {
+  align-self: center;
+  padding-block: 2rem;
+}
+.band h1 {
+  font-size: clamp(1.75rem, 1.4rem + 1.4vw, 2.25rem);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+:lang(zh) .band h1 {
+  letter-spacing: 0;
+}
+.band p {
+  margin: 0.5rem 0 0;
+  max-width: 34rem;
+  color: var(--ink-wall);
+  font-size: var(--t-lg);
+  text-wrap: pretty;
+}
+#nd-docs-layout {
+  isolation: isolate;
+}
+@media (min-width: 40rem) {
+  .band {
+    --u: 0.6;
+  }
+}
+/* With a table of contents beside the text, the wall above that is free. */
+@media (min-width: 80rem) {
+  .band {
+    --u: 0.66;
+    min-height: 13rem;
+  }
+  .band > .art {
+    position: absolute;
+    right: -17.25rem;
+    bottom: 0;
+  }
+  #nd-toc {
+    top: 0;
+    margin-top: 13rem;
+    height: calc(100dvh - 13rem);
+    padding-top: 2rem;
+  }
+}
+
+/* ---------- text ---------- */
+
+#nd-page .prose {
+  --tw-prose-body: var(--ink);
+  font-size: 1rem;
+  line-height: 1.75;
+}
+.prose :is(h2, h3, h4) {
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+:lang(zh) .prose :is(h2, h3, h4) {
+  letter-spacing: 0;
+}
+.prose :not(pre) > code {
+  border: 0;
+  border-radius: 0.375rem;
+  background: var(--field);
+  font-size: 0.875em;
+}
+.prose :is(h2, h3, h4) code {
+  padding: 0;
+  background: none;
+  font-size: 0.93em;
+}
+.prose a:not([data-card]):not(:is(h2, h3, h4) a) {
+  text-decoration-color: var(--edge);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+@media (hover: hover) {
+  .prose a:not([data-card]):hover {
+    opacity: 1;
+    text-decoration-color: currentColor;
+  }
+}
+.prose img {
+  border-radius: 1rem;
+}
+
+/* A note, not a quotation. */
+.prose blockquote {
+  border: 0;
+  border-radius: 1rem;
+  padding: 0.875rem 1.125rem;
+  background: var(--field);
+  font-style: normal;
+  font-weight: 400;
+  quotes: none;
+}
+.prose blockquote p {
+  margin: 0;
+}
+.prose blockquote code {
+  background: var(--field-press);
+}
+
+/* A table is ruled, like the hub's record, not boxed. */
+.prose table {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: var(--t-md);
+}
+.prose :is(th, td) {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  padding: 0.75rem 1rem 0.75rem 0;
+  vertical-align: baseline;
+}
+.prose th {
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+  font-weight: 500;
+}
+
+/* What you write in a file is on paper; what you type into a machine is on its screen. */
+figure.shiki {
+  border: 0;
+  border-radius: 1rem;
+  background: var(--field);
+}
+figure.shiki:has(code:is(.language-bash, .language-sh, .language-powershell)) {
+  background: var(--terminal);
+  color: var(--screen-ink);
+}
+figure.shiki code:is(.language-bash, .language-sh, .language-powershell) span {
+  color: var(--shiki-dark);
+}
+/* Long lines run under the copy button. */
+figure.shiki > .absolute {
+  top: 0;
+  right: 0;
+  padding: 0.625rem 0.5rem;
+  border-radius: 0 1rem 0 0;
+  background: inherit;
+  backdrop-filter: none;
+}
+figure.shiki button {
+  border-radius: 0.625rem;
+}
+figure.shiki:has(.language-bash, .language-sh, .language-powershell) button {
+  color: var(--screen-ink);
+}
+figure.shiki:has(.language-bash, .language-sh, .language-powershell) button:hover {
+  background: rgb(255 255 255 / 0.14);
+  color: var(--screen-now);
+}
+
+#nd-page > .\@container > a {
+  border: 0;
+  border-radius: 1rem;
+  background: var(--field);
+}
+@media (hover: hover) {
+  #nd-page > .\@container > a:hover {
+    background: var(--field-press);
+  }
+}
+
+#nd-toc code {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: 0.93em;
+  font-weight: inherit;
+}
+
+/* What opens over the page. */
+[role="dialog"]:not(#nd-sidebar-mobile),
+[data-radix-popper-content-wrapper] > * {
+  border: 0;
+  border-radius: 1rem;
+  background: var(--desk);
+  backdrop-filter: none;
+  box-shadow: 0 1px 2px var(--shadow), 0 12px 32px var(--shadow);
+}
+
+/* The caret says where typing goes. */
+[role="dialog"] input:focus-visible {
+  outline: 0;
+}
+
+/* ---------- things ---------- */
+
+.art {
+  position: relative;
+  display: block;
+  width: max-content;
+}
+.perch {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.toolbox svg {
+  width: 22em;
+}
+.globe svg {
+  width: 15.2em;
+}
+.books svg {
+  width: 19em;
+}
+.plant svg {
+  width: 12em;
+}
+.art > svg {
+  display: block;
+  height: auto;
+  overflow: visible;
+}
+.toolbox .metal,
+.globe .metal2 {
+  fill: var(--metal);
+}
+.globe .metal2 {
+  fill: var(--metal-2);
+}
+.toolbox .wall {
+  fill: var(--wall);
+}
+.toolbox .yellow {
+  fill: var(--lamp);
+}
+.toolbox .handle {
+  fill: none;
+  stroke: var(--metal-2);
+  stroke-width: 10;
+}
+.toolbox .box {
+  fill: var(--pot);
+}
+.toolbox .lid {
+  fill: var(--pot-2);
+}
+.globe .arc {
+  fill: none;
+  stroke: var(--metal-2);
+  stroke-width: 8;
+  stroke-linecap: round;
+}
+.globe .sea {
+  fill: var(--party-4);
+}
+.globe .land {
+  fill: var(--leaf-2);
+}
+.books .b1 {
+  fill: var(--leaf);
+}
+.books .b2 {
+  fill: var(--pot);
+}
+.books .b3 {
+  fill: var(--party-4);
+}
+.books .page {
+  fill: var(--paper);
+}
+.consent .glass {
+  justify-content: center;
+  gap: 1.4em;
+  padding: 2.6em 3em;
+  background: var(--desk);
+}
+.consent .line {
+  width: 78%;
+  height: 1.1em;
+  border-radius: 0.6em;
+  background: var(--ink);
+}
+.consent .line + .line {
+  width: 100%;
+  height: 0.9em;
+  margin-top: -0.5em;
+  background: var(--line);
+}
+.consent .pills {
+  display: flex;
+  gap: 0.9em;
+}
+.consent .pills span {
+  flex: 1;
+  height: 2.6em;
+  border-radius: 1.3em;
+  background: var(--field-press);
+}
+.consent .pills span:first-child {
+  background: var(--ink);
+}
+
+/* ---------- the ceiling lamp ---------- */
+
+.ceiling {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+.hook {
+  --len: 72px;
+  position: absolute;
+  top: 0;
+  left: 62%;
+}
+.hook .hang {
+  overflow: visible;
+}
+.hook .hang svg {
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+}
+.hook .pull {
+  pointer-events: auto;
+}
+.hook:not(.live) .unit,
+.hook:not(.live) .pull {
+  transform: translateY(var(--len)) scale(var(--lamp-size, 1));
+}
+.hook:not(.live)::before {
+  content: "";
+  position: absolute;
+  left: -1.25px;
+  width: 2.5px;
+  height: var(--len);
+  background: var(--metal-2);
+}
+.band .ceiling {
+  inset-inline-end: -18rem;
+}
+.band .hook {
+  --len: 30px;
+  --lamp-size: 0.9;
+  left: calc(100% - 15.75rem);
+}
+@media (max-width: 79.9375rem) {
+  .band .ceiling {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -1,0 +1,683 @@
+/* The home page: the hub's dashboard, with the whole story on it. */
+
+.page-wrap {
+  width: 100%;
+  max-width: calc(var(--page) + 2 * var(--gutter));
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+.home {
+  font-size: var(--t-md);
+  line-height: 1.5;
+}
+.home :is(h1, h2) {
+  font-weight: 600;
+  text-wrap: balance;
+}
+.home h1 {
+  font-size: clamp(2rem, 1.3rem + 3vw, 3.25rem);
+  line-height: 1.12;
+  letter-spacing: -0.026em;
+}
+.home h2 {
+  font-size: var(--t-xl);
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+}
+:lang(zh) .home :is(h1, h2) {
+  letter-spacing: 0;
+}
+/* Chinese breaks between words: where the text has a space, seen or not. */
+:lang(zh) .home h1 {
+  word-break: keep-all;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.5rem;
+  padding: 0.375rem 1.125rem;
+  border-radius: 1.25rem;
+  background: var(--field);
+  color: var(--ink);
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 0.14s var(--ease), background-color 0.14s ease;
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn.big {
+  min-height: 2.875rem;
+  padding-inline: 1.5rem;
+  border-radius: 1.5rem;
+  font-size: var(--t-lg);
+}
+.btn.fill {
+  background: var(--ink);
+  color: var(--desk);
+}
+.btn.paper {
+  background: var(--desk);
+}
+@media (hover: hover) {
+  .btn:hover {
+    background: var(--field-press);
+  }
+  .btn.fill:hover {
+    background: color-mix(in srgb, var(--ink) 86%, var(--desk));
+  }
+  .btn.paper:hover {
+    background: var(--field);
+  }
+}
+
+/* ---------- the desk ---------- */
+
+.hero {
+  background: var(--wall);
+}
+.hero .ceiling {
+  bottom: var(--floor, 3.25rem);
+}
+.intro {
+  display: grid;
+  gap: 2rem;
+  padding-top: 5.75rem;
+}
+.intro .sub {
+  margin-top: 1rem;
+  max-width: 34rem;
+  color: var(--ink-wall);
+  font-size: var(--t-lg);
+  text-wrap: pretty;
+}
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+  margin-top: 1.5rem;
+}
+.chat {
+  display: grid;
+  gap: 0.5rem;
+  align-content: start;
+  max-width: 24rem;
+}
+.says {
+  position: relative;
+  align-self: start;
+  width: fit-content;
+  padding: 0.625rem 1rem 0.75rem;
+  border-radius: 1rem 1rem 1rem 0.25rem;
+  background: var(--desk);
+}
+.says > span:first-child {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+}
+.says.gemini {
+  justify-self: end;
+  border-radius: 1rem 1rem 0.25rem;
+  visibility: hidden;
+}
+.says.gemini.busy,
+.says.gemini.said {
+  visibility: visible;
+}
+.says.busy .text {
+  visibility: hidden;
+}
+.says.busy::after {
+  content: "";
+  position: absolute;
+  left: 1rem;
+  bottom: 1.25rem;
+  width: 2.25rem;
+  height: 0.5rem;
+  background: radial-gradient(circle closest-side, var(--edge) 92%, transparent) 0 0 / 0.75rem 100%;
+}
+.says.said .text {
+  animation: say 0.24s var(--ease);
+}
+@keyframes say {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.room {
+  --u: 0.46;
+  --floor: 3.25rem;
+  position: relative;
+  margin-top: 1rem;
+  background: linear-gradient(var(--wall) calc(100% - var(--floor)), var(--desk) calc(100% - var(--floor)));
+}
+.stand {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  padding-top: calc(70px * var(--u));
+}
+.spot {
+  display: grid;
+  justify-items: center;
+}
+.spot .art {
+  transform-origin: bottom;
+  user-select: none;
+}
+.spot b {
+  height: var(--floor);
+  padding-top: 0.75rem;
+  font-weight: 600;
+}
+.spot.desktop {
+  display: none;
+}
+.glass {
+  position: relative;
+}
+/* The answer comes when the command has been typed. */
+.ping .glass i.out:nth-last-child(2) {
+  animation: appear 0.01s 0.7s both;
+}
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
+}
+.app {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: end center;
+  background: var(--party-2);
+  visibility: hidden;
+}
+.app.on {
+  visibility: visible;
+}
+.ping .app.on {
+  animation: appear 0.01s 0.9s both;
+}
+.app .cat {
+  position: static;
+  width: 92%;
+  margin: 0;
+}
+@media (hover: hover) {
+  .spot .art {
+    cursor: grab;
+  }
+}
+/* They drop onto the desk when the page opens. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-met]) .spot .art {
+    animation: drop 1.05s backwards;
+  }
+  .spot:nth-child(1) .art {
+    animation-delay: 0.36s !important;
+  }
+  .spot:nth-child(2) .art {
+    animation-delay: 0.12s !important;
+  }
+  .spot:nth-child(3) .art {
+    --turn: 360deg;
+    animation-delay: 0.54s !important;
+  }
+  .spot:nth-child(4) .art {
+    animation-delay: 0.24s !important;
+  }
+}
+@keyframes drop {
+  0% {
+    transform: translateY(-100vh) rotate(var(--turn, -9deg));
+    animation-timing-function: cubic-bezier(0.5, 0, 1, 0.7);
+  }
+  40% {
+    transform: none;
+    animation-timing-function: ease-out;
+  }
+  47% {
+    transform: scale(1.14, 0.82);
+    animation-timing-function: ease-out;
+  }
+  63% {
+    transform: translateY(-26px) scale(0.97, 1.05);
+    animation-timing-function: ease-in;
+  }
+  78% {
+    transform: scale(1.07, 0.92);
+    animation-timing-function: ease-out;
+  }
+  90% {
+    transform: scale(0.99, 1.02);
+  }
+}
+
+/* ---------- a page that is not there ---------- */
+
+.lost {
+  --floor: clamp(3rem, 14vh, 8rem);
+  --u: 0.9;
+  flex: 1;
+  display: grid;
+  align-content: space-between;
+  gap: 5rem;
+  padding: clamp(3rem, 12vh, 7rem) 0 var(--floor);
+  background: linear-gradient(var(--wall) calc(100% - var(--floor)), var(--desk) calc(100% - var(--floor)));
+}
+.lost .sub {
+  margin-top: 1rem;
+  color: var(--ink-wall);
+  font-size: var(--t-lg);
+}
+.lost .dev {
+  position: relative;
+  justify-self: center;
+  font-size: calc(10px * var(--u));
+  line-height: 1;
+}
+.lost .cloud {
+  top: -4em;
+  bottom: auto;
+}
+/* A shower, not a season. */
+.lost .cloud svg {
+  animation-iteration-count: 2;
+}
+.lost .cloud u {
+  animation-iteration-count: 6;
+}
+
+/* ---------- what it ran ---------- */
+
+.steps {
+  padding-block: 1.5rem 4rem;
+}
+.steps-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+}
+.steps-head .btn {
+  min-width: 6rem;
+}
+.steps li + li {
+  border-top: 1px solid var(--line);
+}
+.steps li button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6rem 5rem;
+  gap: 0.125rem 1rem;
+  align-items: baseline;
+  width: calc(100% + 1.5rem);
+  margin-inline: -0.75rem;
+  padding: 0.875rem 0.75rem;
+  border-radius: 0.5rem;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+.steps code {
+  overflow-wrap: anywhere;
+}
+.steps .where,
+.steps .took,
+.steps .said {
+  color: var(--ink-2);
+}
+.steps .took {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.steps .took.bad {
+  color: var(--warn);
+  font-weight: 600;
+}
+.steps .said {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.steps [aria-current] {
+  background: var(--field);
+}
+@media (hover: hover) {
+  .steps li button:hover {
+    background: var(--field);
+  }
+}
+
+/* ---------- shelves ---------- */
+
+.guides {
+  --u: 0.36;
+  --h: 8.5rem;
+  position: relative;
+  isolation: isolate;
+  overflow-x: clip;
+}
+.guides h2 {
+  padding-top: 3rem;
+}
+.guides::before {
+  content: "";
+  position: absolute;
+  z-index: -2;
+  inset: 0;
+  background: var(--wall);
+}
+.shelves {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 1.25rem;
+}
+.shelves li {
+  position: relative;
+}
+/* Each is a length of shelf from one side of the window to the other. */
+.shelves li::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: var(--h) -100vw 0;
+  background: var(--desk);
+}
+.shelves a {
+  display: grid;
+  grid-template-rows: var(--h) auto;
+  justify-items: start;
+  height: 100%;
+  padding-bottom: 1.5rem;
+}
+.shelves .art {
+  align-self: end;
+  margin-inline-start: 0.75rem;
+  transform-origin: bottom;
+  transition: transform 0.22s var(--ease);
+}
+.shelves .tag {
+  display: grid;
+  gap: 0.125rem;
+  align-content: start;
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.75rem 0.625rem;
+  border-radius: 0.75rem;
+  transition: background-color 0.14s ease;
+}
+.shelves b {
+  text-wrap: balance;
+  font-size: var(--t-lg);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.shelves .tag span {
+  color: var(--ink-2);
+}
+.shelves a:active .art {
+  transform: scale(0.98);
+}
+@media (hover: hover) {
+  .shelves a:hover .tag {
+    background: var(--field);
+  }
+  .shelves a:hover .art {
+    transform: translateY(-4px);
+  }
+  .shelves a:hover .laptop i.now {
+    animation: typed 0.5s steps(24) both;
+  }
+  .shelves .tools {
+    transition: transform 0.3s var(--ease);
+  }
+  .shelves a:hover .tools {
+    transform: translateY(-12px);
+  }
+  .shelves .land {
+    transition: transform 1.4s var(--ease);
+  }
+  .shelves a:hover .land {
+    transform: translateX(-160px);
+  }
+  .shelves a:hover .bay::before {
+    animation: blink 0.18s steps(2) 4;
+  }
+  .shelves a:hover .bay:nth-child(even)::before {
+    animation-delay: 0.1s;
+  }
+  .shelves a:hover .phone .scr {
+    animation: buzz 0.4s linear;
+  }
+  .shelves .pills span {
+    transition: transform 0.2s var(--ease);
+  }
+  .shelves a:hover .pills span:first-child {
+    transform: scale(1.12);
+  }
+}
+@keyframes buzz {
+  20%,
+  60% {
+    transform: rotate(-3deg);
+  }
+  40%,
+  80% {
+    transform: rotate(3deg);
+  }
+}
+
+/* ---------- the last machine: yours ---------- */
+
+.yours {
+  --floor: 5.5rem;
+  position: relative;
+  display: grid;
+  justify-items: center;
+  overflow-x: clip;
+  padding: 4rem var(--gutter) 0;
+  background: linear-gradient(var(--wall) calc(100% - var(--floor)), var(--desk) calc(100% - var(--floor)));
+}
+.solo {
+  position: relative;
+  width: min(100%, 50rem);
+}
+.solo > .scr {
+  display: block;
+  padding: 0.75rem;
+  border-radius: 1.25rem 1.25rem 0 0;
+  background: var(--bezel);
+}
+.sheet {
+  display: grid;
+  gap: 1rem;
+  padding: clamp(1.25rem, 5vw, 2.25rem);
+  border-radius: 0.625rem;
+  background: var(--desk);
+}
+.sheet .cmds {
+  position: relative;
+  padding: 1rem;
+  border-radius: 0.75rem;
+  background: var(--terminal);
+  color: var(--screen-ink);
+  font-size: 0.8125rem;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sheet .foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+}
+.sheet .note {
+  color: var(--ink-2);
+  font-size: var(--t-sm);
+}
+.solo > .base {
+  display: block;
+  position: relative;
+  height: 1.125rem;
+  margin-inline: -2rem;
+  border-radius: 0.25rem 0.25rem 1rem 1rem;
+  background: var(--metal);
+}
+.solo > .base::after {
+  content: "";
+  position: absolute;
+  left: calc(50% - 2.5rem);
+  width: 5rem;
+  height: 0.5rem;
+  border-radius: 0 0 0.5rem 0.5rem;
+  background: var(--metal-2);
+}
+.yours .prop {
+  bottom: 0;
+}
+.yours .lamp {
+  right: calc(100% + 5rem);
+}
+.yours .plant.prop {
+  left: calc(100% + 5rem);
+}
+.floor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem 1.5rem;
+  min-height: var(--floor);
+}
+.floor a,
+.more {
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-underline-offset: 0.2em;
+}
+@media (hover: hover) {
+  .floor a:hover,
+  .more:hover {
+    color: var(--ink);
+  }
+}
+
+@media (min-width: 23rem) {
+  .room {
+    --u: 0.54;
+  }
+  .guides {
+    --u: 0.45;
+    --h: 10rem;
+  }
+}
+@media (min-width: 30rem) {
+  .room {
+    --u: 0.7;
+  }
+  .guides {
+    --u: 0.56;
+    --h: 11rem;
+  }
+}
+@media (min-width: 40rem) {
+  .room {
+    --u: 0.8;
+  }
+}
+@media (min-width: 48rem) {
+  .room {
+    --u: 0.72;
+  }
+  .spot.desktop {
+    display: grid;
+  }
+  .shelves {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 2rem;
+  }
+  .guides {
+    --u: 0.66;
+    --h: 12.5rem;
+  }
+  .shelves .tag span {
+    text-wrap: pretty;
+  }
+  .steps .said {
+    grid-column: 1;
+  }
+}
+@media (min-width: 60rem) {
+  .room {
+    --u: 0.92;
+  }
+}
+@media (min-width: 48rem) and (max-width: 67.9375rem) {
+  .intro {
+    padding-top: 1.75rem;
+  }
+  .intro h1 {
+    max-width: 34rem;
+  }
+  .chat {
+    grid-template-columns: repeat(2, minmax(0, 24rem));
+    justify-content: space-between;
+    max-width: none;
+  }
+  .hero .hook {
+    left: 86%;
+  }
+}
+@media (min-width: 68rem) {
+  .intro {
+    grid-template-columns: minmax(0, 1fr) 22rem;
+    gap: 3rem;
+    padding-top: 1.75rem;
+  }
+  .chat {
+    padding-top: 0.75rem;
+  }
+  /* Just left of the chat, so that it never hangs in front of what that says. */
+  .hero .hook {
+    left: calc(50% + min(50% - var(--gutter), var(--page) / 2) - 25rem);
+  }
+}
+@media (min-width: 75rem) {
+  .room {
+    --u: 1.04;
+  }
+  .yours .prop {
+    display: block;
+  }
+}
+@media (max-width: 47.9375rem) {
+  .hook {
+    --len: 18px;
+    --lamp-size: 0.85;
+    left: 60%;
+  }
+  .steps li button {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .steps code {
+    grid-column: 1 / -1;
+  }
+  .steps .said {
+    grid-row: 3;
+  }
+  .solo > .base {
+    margin-inline: -0.5rem;
+  }
+}

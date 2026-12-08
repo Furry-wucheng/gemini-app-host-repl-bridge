@@ -1,5 +1,5 @@
-/** The dashboard's play: what play-client.ts puts on the desk and moves about. Sizes in em follow --u. */
-export const PLAY_CSS = `
+/** The toys: what play-client.ts puts on the desk and moves about. Sizes in em follow --u. */
+export const TOY_CSS = `
 .scene, .art, .scr { position: relative; }
 #fx { position: absolute; z-index: 6; inset: 0 0 auto; height: 0; pointer-events: none; }
 #fx > * { position: absolute; left: 0; top: 0; }
@@ -10,7 +10,7 @@ export const PLAY_CSS = `
 .scrap { width: 8px; height: 12px; border-radius: 1px; }
 .star { color: var(--lamp); font: 15px/1 var(--sans); }
 .p1 { --p: var(--party-1); } .p2 { --p: var(--party-2); } .p3 { --p: var(--party-3); } .p4 { --p: var(--party-4); } .p5 { --p: var(--party-5); }
-.scrap, .spot, .eq i { background: var(--p); }
+.scrap { background: var(--p); }
 
 .plane { width: 46px; height: 34px; overflow: visible; }
 .plane .top { fill: var(--paper); } .plane .side { fill: var(--paper-2); } .plane .keel { fill: var(--paper-3); }
@@ -62,7 +62,11 @@ export const PLAY_CSS = `
 
 .holding, .holding * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .dev.held .art { z-index: 5; transition: none; }
+`;
 
+/** The disco, behind five clicks on the name. */
+const DISCO = `
+.spot, .eq i { background: var(--p); }
 .brand { user-select: none; -webkit-user-select: none; }
 .disco { position: absolute; z-index: 2; inset: 0 0 auto; overflow: clip; pointer-events: none; mix-blend-mode: screen; }
 .spot { position: absolute; width: 40px; height: 28px; border-radius: 50%; opacity: .6; animation: sweep 2s ease-in-out infinite alternate; }
@@ -76,3 +80,5 @@ export const PLAY_CSS = `
 .eq i { flex: 1; height: 100%; border-radius: .2em .2em 0 0; transform-origin: bottom; animation: eq .5s ease-in-out infinite alternate; }
 @keyframes eq { from { transform: scaleY(.12); } to { transform: scaleY(.95); } }
 `;
+
+export const PLAY_CSS = TOY_CSS + DISCO;

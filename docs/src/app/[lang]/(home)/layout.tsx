@@ -10,5 +10,27 @@ export default async function Layout({
   children: ReactNode;
 }) {
   const { lang } = await params;
-  return <HomeLayout {...baseOptions(lang)}>{children}</HomeLayout>;
+  const isZh = lang === "zh";
+  return (
+    <HomeLayout
+      {...baseOptions(lang)}
+      links={[
+        {
+          text: isZh ? "文档" : "Documentation",
+          url: `/${lang}/docs`,
+          active: "nested-url",
+        },
+        {
+          text: isZh ? "多节点 Hub" : "Multi-Node Hub",
+          url: `/${lang}/docs/multi-node-hub`,
+        },
+        {
+          text: "Cloudflare Worker",
+          url: `/${lang}/docs/cloudflare-worker`,
+        },
+      ]}
+    >
+      {children}
+    </HomeLayout>
+  );
 }
