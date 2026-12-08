@@ -144,7 +144,7 @@ export const DASHBOARD_CLIENT = String.raw`
     return ((data && data.audit) || []).map(function (e) {
       var args = e.args || {};
       var asked = e.node || args.node;
-      var r = { at: new Date(e.ts), tool: e.tool || "", event: e.event || "", error: e.error ? String(e.error) : "", ms: e.duration_ms, cwd: args.cwd, session: args.session_id };
+      var r = { at: new Date(e.ts), tool: e.tool || "", event: e.event || "", out: typeof e.out === "string" ? e.out : "", error: e.error ? String(e.error) : "", ms: e.duration_ms, cwd: args.cwd, session: args.session_id };
       if (r.tool) {
         r.machine = asked && (e.node || nodeById(asked)) ? asked : r.tool === "list_nodes" ? "" : localId();
         r.text = args.command || args.code || "";
@@ -214,7 +214,7 @@ export const DASHBOARD_CLIENT = String.raw`
 
   function haystack(r) {
     var n = nodeById(r.machine) || {};
-    return [r.text, r.error, r.tool, r.machine, n.description, n.hostname, n.platform, n.target, n.url].concat(n.tags || []).join(" ").toLowerCase();
+    return [r.text, r.out, r.error, r.tool, r.machine, n.description, n.hostname, n.platform, n.target, n.url].concat(n.tags || []).join(" ").toLowerCase();
   }
   function visible() {
     var words = filter.q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -349,6 +349,15 @@ export const DASHBOARD_CLIENT = String.raw`
     return add(li, b);
   }
 
+  /* The single line of output shown under a command on a machine's screen. */
+  function screenOut(r) {
+    var raw = r.out || r.error || "";
+    if (!raw) return "";
+    var lines = raw.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+    if (!lines.length) return "";
+    return lines[lines.length - 1].replace(/\s+/g, " ").slice(0, 80);
+  }
+
   function makeDevice(n, kind) {
     var b = button(null, function () { setFilter({ machine: filter.machine === n.id ? "" : n.id }); if (filter.machine) reveal(); }, "dev");
     b.dataset.id = n.id;
@@ -365,16 +374,32 @@ export const DASHBOARD_CLIENT = String.raw`
     d.b.classList.toggle("off", !n.online && !pend);
     d.b.classList.toggle("pending", pend);
     d.b.setAttribute("aria-pressed", String(filter.machine === n.id));
-    var runs = entries.filter(function (r) { return r.tool && r.machine === n.id; }).slice(0, d.kind === "phone" ? 2 : d.kind === "tablet" ? 4 : 5).reverse();
-    var last = runs.length ? runs[runs.length - 1].key : "";
+    var allRuns = entries.filter(function (r) { return r.tool && r.machine === n.id; });
+    var last = allRuns.length ? allRuns[0].key : "";
     if (d.last === last || (!last && d.last)) return;
     if (d.glass) {
+      var budget = d.kind === "phone" ? 2 : d.kind === "tablet" ? 4 : 5;
+      var picked = [], used = 0;
+      for (var i = 0; i < allRuns.length && used < budget; i++) {
+        var run = allRuns[i];
+        var outLine = screenOut(run);
+        var need = outLine ? 2 : 1;
+        if (used + need > budget && picked.length) break;
+        picked.push({ r: run, out: outLine });
+        used += need;
+      }
+      picked.reverse();
       d.glass.textContent = "";
-      runs.forEach(function (r, i) {
-        var line = el("i", (i === runs.length - 1 ? "now" : "") + (r.bad ? " bad" : ""), (r.plain ? "" : r.code ? "> " : "$ ") + r.text.replace(/\s+/g, " ").slice(0, 80));
+      picked.forEach(function (item, idx) {
+        var r = item.r;
+        var cls = (idx === picked.length - 1 ? "now" : "") + (r.bad && !item.out ? " bad" : "");
+        var line = el("i", cls.trim(), (r.plain ? "" : r.code ? "> " : "$ ") + r.text.replace(/\s+/g, " ").slice(0, 80));
         d.glass.appendChild(line);
+        if (item.out) {
+          d.glass.appendChild(el("i", "out" + (r.bad ? " bad" : ""), item.out));
+        }
       });
-      if (!runs.length) d.glass.appendChild(el("i", "cur", "$ "));
+      d.glass.appendChild(el("i", "cur", "$ "));
     }
     d.last = last;
   }
@@ -874,7 +899,8 @@ export const DASHBOARD_CLIENT = String.raw`
 
     var body = el("div", "rec-body");
     var dl = el("dl", "facts");
-    if (r.bad && !r.error) body.appendChild(el("p", "note", t("failed_no_reason")));
+    if (r.out) body.appendChild(el("pre", "rec-out", r.out));
+    if (r.bad && !r.error && !r.out) body.appendChild(el("p", "note", t("failed_no_reason")));
     fact(dl, t("row_time"), fmtFull.format(r.at));
     fact(dl, t("row_tool"), r.tool);
     fact(dl, t("row_directory"), r.cwd);

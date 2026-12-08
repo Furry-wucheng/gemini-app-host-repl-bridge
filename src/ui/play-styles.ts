@@ -14,7 +14,7 @@ export const TOY_CSS = `
 
 .plane { width: 46px; height: 34px; overflow: visible; }
 .plane .top { fill: var(--paper); } .plane .side { fill: var(--paper-2); } .plane .keel { fill: var(--paper-3); }
-.due .glass i.now { visibility: hidden; }
+.due .glass i.now, .due .glass i.now + i.out { visibility: hidden; }
 
 .cloud { position: absolute; z-index: 2; left: 50%; bottom: calc(100% + 1.8em); width: 14em; margin-left: -7em; pointer-events: none; }
 .cloud svg { display: block; width: 100%; overflow: visible; fill: var(--cloud); animation: drift 2.4s ease-in-out infinite alternate; }

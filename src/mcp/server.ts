@@ -4,6 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { NodeRegistry } from "../hub/registry.js";
 import type { AuditLogger } from "../infra/audit.js";
+import { extractOutputFromMcpResult, summarizeAuditOutput } from "../infra/audit-summary.js";
 import { BgWakeManager, type RemoteBgStatusPayload } from "../runtime/bg-wake.js";
 import { readImageFile } from "../runtime/image.js";
 import type { JsReplRuntime } from "../runtime/js-repl.js";
@@ -165,11 +166,13 @@ export function createLocalToolExecutor(
           const { images, ...res } = await jsRepl.eval(
             args as unknown as Parameters<JsReplRuntime["eval"]>[0],
           );
+          const out = summarizeAuditOutput(toolName, res, res.ok);
           auditLogger?.write({
             tool: toolName,
             args: summarizeForAudit(toolName, args),
             ok: res.ok,
             duration_ms: Date.now() - callStarted,
+            ...(out ? { out } : {}),
           });
           const content: CallToolResult["content"] = [
             { type: "text", text: JSON.stringify(res, null, 2) },
@@ -189,18 +192,20 @@ export function createLocalToolExecutor(
           const rawPath = typeof args.path === "string" ? args.path : "";
           const mimeType = typeof args.mime_type === "string" ? args.mime_type : undefined;
           const img = readImageFile(rawPath, { mimeType });
-          auditLogger?.write({
-            tool: toolName,
-            args: summarizeForAudit(toolName, args),
-            ok: true,
-            duration_ms: Date.now() - callStarted,
-          });
           const meta = {
             ok: true,
             path: img.path,
             mimeType: img.mimeType,
             bytes: img.bytes,
           };
+          const out = summarizeAuditOutput(toolName, meta, true);
+          auditLogger?.write({
+            tool: toolName,
+            args: summarizeForAudit(toolName, args),
+            ok: true,
+            duration_ms: Date.now() - callStarted,
+            ...(out ? { out } : {}),
+          });
           return {
             isError: false,
             content: [
@@ -234,11 +239,13 @@ export function createLocalToolExecutor(
           throw new Error(`Unknown tool: ${toolName}`);
       }
 
+      const out = summarizeAuditOutput(toolName, payload, !isError);
       auditLogger?.write({
         tool: toolName,
         args: summarizeForAudit(toolName, args),
         ok: !isError,
         duration_ms: Date.now() - callStarted,
+        ...(out ? { out } : {}),
       });
       return jsonToolResult(payload, isError);
     } catch (err) {
@@ -303,12 +310,14 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
               wakeManager.assertConfigured();
             }
             const result = await nodeRegistry.dispatch(targetNodeId, toolName, remoteBgArgs);
+            const out = extractOutputFromMcpResult(toolName, result);
             auditLogger?.write({
               tool: toolName,
               node: targetNodeId,
               args: summarizeForAudit(toolName, rawArgs),
               ok: !result.isError,
               duration_ms: Date.now() - callStarted,
+              ...(out ? { out } : {}),
             });
             if (!result.isError && wantWake) {
               const parsed = parseJsonToolResult(result);
@@ -351,12 +360,14 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           }
 
           const result = await nodeRegistry.dispatch(targetNodeId, toolName, forwardArgs);
+          const out = extractOutputFromMcpResult(toolName, result);
           auditLogger?.write({
             tool: toolName,
             node: targetNodeId,
             args: summarizeForAudit(toolName, rawArgs),
             ok: !result.isError,
             duration_ms: Date.now() - callStarted,
+            ...(out ? { out } : {}),
           });
           if (
             toolName === "shell_bg_status" &&

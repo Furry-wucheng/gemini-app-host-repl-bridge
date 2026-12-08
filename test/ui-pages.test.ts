@@ -531,6 +531,62 @@ describe("dashboard machine management UI", () => {
     expect(dev?.textAll()).toContain("Waiting for approval");
   });
 
+  it("shows command output on device screens and inside expanded activity rows", () => {
+    const app = mountDashboard(
+      {
+        hub: { default_node: "mac", active_sessions: 1, active_sse_streams: 0 },
+        nodes: [
+          {
+            id: "mac",
+            type: "agent",
+            platform: "darwin",
+            tags: ["laptop"],
+            online: true,
+            is_default: true,
+          },
+        ],
+        audit: [
+          {
+            ts: "2026-12-08T10:06:00.000Z",
+            tool: "shell_exec",
+            node: "mac",
+            args: { command: "git apply fix.patch && npm test" },
+            ok: true,
+            out: "RUN v3.2.7\n33 passed",
+            duration_ms: 8200,
+          },
+          {
+            ts: "2026-12-08T10:05:00.000Z",
+            tool: "shell_exec",
+            node: "mac",
+            args: { command: "npm test" },
+            ok: false,
+            out: "1 failed, 32 passed",
+            duration_ms: 4100,
+          },
+        ],
+      },
+      async () => ({ status: 200, body: {} }),
+    );
+
+    const glass = app.el("desk").findAll((n) => n.className === "glass")[0];
+    expect(glass).toBeDefined();
+    const lines = glass?.children.map((c) => ({ cls: c.className, text: c.textContent }));
+    expect(lines).toEqual([
+      { cls: "", text: "$ npm test" },
+      { cls: "out bad", text: "1 failed, 32 passed" },
+      { cls: "now", text: "$ git apply fix.patch && npm test" },
+      { cls: "out", text: "33 passed" },
+      { cls: "cur", text: "$ " },
+    ]);
+
+    const outs = app.el("rows").findAll((n) => n.className === "rec-out");
+    expect(outs.map((o) => o.textContent)).toEqual([
+      "RUN v3.2.7\n33 passed",
+      "1 failed, 32 passed",
+    ]);
+  });
+
   it("handles approve, set-default, rotate-token across polls, remove, errors, and 401", async () => {
     let state = {
       ok: true,
