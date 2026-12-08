@@ -1,3 +1,4 @@
+import path from "node:path";
 import { createMDX } from "fumadocs-mdx/next";
 
 const withMDX = createMDX();
@@ -12,7 +13,8 @@ const config = {
     unoptimized: true,
   },
   turbopack: {
-    root: import.meta.dirname,
+    // The whole repository: the theme is the hub's own, from ../src/ui.
+    root: path.dirname(import.meta.dirname),
   },
   ...(basePath ? { basePath } : {}),
 };

@@ -59,7 +59,7 @@ components:
 # Design System: Host REPL
 
 The source of truth is `src/ui/styles.ts`. The tokens above are its light theme; the same names are
-redefined there for the dark one.
+redefined there for the dark one. The documentation site in `docs/` is built from the same file.
 
 ## Overview
 
@@ -172,6 +172,36 @@ The rules:
   starts in a hidden tab or out of view.
 - **It costs nothing at rest.** What runs all the time animates only `transform` and `opacity` of whole
   elements.
+
+## Documentation site
+
+The site in `docs/` is the same desk. `docs/src/lib/desk.ts` takes the tokens, the devices and the toys from
+`src/ui/`, so a change of colour or drawing there changes both; `docs/src/app/theme.css` fits Fumadocs to
+them, and `home.css` is the home page.
+
+- **The wall is for finding your way, the desk is for reading.** The sidebar, the bars and the top of each
+  page are wall; text is on the desk. The page's title is on the wall with one thing standing on the edge
+  of the desk: the same drawing as on the home page's shelves, so a reader knows which guide it is.
+- **The home page is a dashboard with a made-up message on it.** Four commands run on three machines, and
+  the list below the desk says in words what each one did. Its guides stand on shelves, and the last
+  machine on the page is the reader's own, with the install commands on its screen.
+- **What you type into a machine is on a screen; what you write in a file is on paper.** Shell blocks are
+  dark in both themes, all other code is on `field`. A `bash`, `sh` or `powershell` fence is a shell block.
+- Tables are ruled like the record. Notes are on `field`, without a stripe. Search and the menus have a
+  shadow, because they cover content.
+
+What plays there, by the rules above:
+
+| What | When |
+|---|---|
+| The four commands, with planes, a crash, the cat and confetti | Once, when the desk is in view; then Play, Pause and Replay. A command in the list runs alone |
+| The machines fall onto the desk | The first time the home page opens in a visit |
+| A thing on a shelf stirs | The pointer is on it |
+| Night spreads from the bulb | The ceiling lamp is pulled. The small lamp in the bar does the same, and is the one for keyboards and screen readers |
+| The cat at the foot of the sidebar jumps | It is clicked. It sleeps otherwise: nothing moves beside text that is being read |
+| It rains for a few seconds | There is no such page |
+
+Wording for the home page is in `docs/src/lib/home-copy.ts`, in both languages.
 
 ## Do's and Don'ts
 

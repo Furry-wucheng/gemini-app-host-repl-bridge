@@ -8,6 +8,7 @@ on:
       - refactor-docs
     paths:
       - "docs/**"
+      - "src/ui/**"
       - ".github/workflows/deploy-docs.yml"
   workflow_dispatch:
 
