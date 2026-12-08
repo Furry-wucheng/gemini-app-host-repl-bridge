@@ -111,5 +111,5 @@ Run one central Hub with OAuth 2.1 and connect multiple machines (macOS, Windows
 
 ## Serverless Hub (Cloudflare Workers) & Android Go Agent
 
-- **Cloudflare Workers + Durable Objects Hub**: See [`worker/README.md`](worker/README.md).
+- **Cloudflare Workers + Durable Objects Hub**: Supports zero-disconnect host auto-enrollment (`ENROLL_TOKEN` + `--enroll` / `HOST_REPL_ENROLL_TOKEN`, DO SQLite persistence with no KV required, optional manual approval, and Dashboard/API management). See [`worker/README.md`](worker/README.md).
 - **Android Go Agent & Magisk/KernelSU Module**: See [`android/README.md`](android/README.md).

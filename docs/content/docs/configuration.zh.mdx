@@ -47,10 +47,24 @@ description: 环境变量与状态目录文件参考。
 | `HOST_REPL_LOCAL_NODE_DESC` | `Local host (<hostname>)` | Hub 为本机节点显示该描述。 |
 | `HOST_REPL_PROBE_INTERVAL_MS` | `30000` | Hub 按该间隔毫秒数探活 SSH 和 HTTP 节点（`0` 表示关闭）。 |
 | `HOST_REPL_PROBE_TIMEOUT_MS` | `4000` | 每次健康探活在超过该毫秒数后超时。 |
-| `HOST_REPL_HUB_URL` | — | `dist/cli/agent.js` 连接该 Hub 基础地址。 |
-| `HOST_REPL_NODE_TOKEN` | — | `dist/cli/agent.js` 使用该单节点 Bearer Token 鉴权。 |
-| `HOST_REPL_NODE_ID` | — | `dist/cli/agent.js` 通过请求头发送该节点 ID。 |
-| `HOST_REPL_AGENT_TRANSPORT` | `auto` | `dist/cli/agent.js` 使用 `auto`、`ws` 或 `sse` 传输模式。 |
+| `HOST_REPL_HUB_URL` | — | `dist/cli/agent.js` 连接该 Hub 基础地址（对应 `--connect`）。 |
+| `HOST_REPL_NODE_TOKEN` | — | `dist/cli/agent.js` 使用该单节点 Bearer Token 鉴权（优先于本地凭据与自动注册）。 |
+| `HOST_REPL_NODE_ID` | 规范化主机名 | `dist/cli/agent.js` 发送该显式节点 ID 或用于自动注册（对应 `--node-id`）。 |
+| `HOST_REPL_ENROLL_TOKEN` | — | 无显式或本地保存的 Token 时，调用 `POST /agent/register` 自动注册（对应 `--enroll`）。 |
+| `HOST_REPL_CREDENTIALS_PATH` | `<stateDir>/agent-credentials.json` | `dist/cli/agent.js` 按 Hub 保存自动注册凭据的路径，权限 `0600`（对应 `--credentials`）。 |
+| `HOST_REPL_NODE_DESC` | — | 自动注册时上报的可选机器描述（对应 `--description`）。 |
+| `HOST_REPL_NODE_TAGS` | — | 自动注册时上报的可选逗号分隔标签（对应 `--tags`）。 |
+| `HOST_REPL_AGENT_TRANSPORT` | `auto` | `dist/cli/agent.js` 使用 `auto`、`ws` 或 `sse` 传输模式（对应 `--transport`）。 |
+
+## Cloudflare Worker 自动注册
+
+在 Worker Hub 上配置以下 Secret / 变量（`worker/wrangler.jsonc` 或 `wrangler secret put`）：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `ENROLL_TOKEN` | — | `POST /agent/register` 使用的共享注册密钥（Secret），配置后启用零断联动态注册。 |
+| `ENROLL_AUTO_APPROVE` | `1` | 设为 `1` 时新机器立即激活；设为 `0` 时进入 `pending` 队列等待控制面板或 API 批准。 |
+| `MAX_DYNAMIC_NODES` | `50` | DO SQLite 中允许保存的动态注册机器上限（范围 `1..500`）。 |
 
 ## 外部身份提供方（SSO）环境变量
 
@@ -86,6 +100,7 @@ description: 环境变量与状态目录文件参考。
 ```text
 ~/.local/share/host-repl-mcp/
 ├── token                 # 静态 Bearer Token（0600）
+├── agent-credentials.json # Agent 自动注册的按 Hub 凭据（0600）
 ├── mcp-servers.json      # 上游 MCP 服务配置
 ├── audit.jsonl           # 工具与 Hub 审计日志
 ├── oauth-state.json      # 入站 OAuth 2.1 客户端与令牌

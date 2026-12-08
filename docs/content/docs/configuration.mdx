@@ -47,10 +47,24 @@ description: Reference for environment variables and state directory files.
 | `HOST_REPL_LOCAL_NODE_DESC` | `Local host (<hostname>)` | Hub mode displays this description for the local node. |
 | `HOST_REPL_PROBE_INTERVAL_MS` | `30000` | The Hub probes SSH and HTTP nodes on this interval (`0` disables probes). |
 | `HOST_REPL_PROBE_TIMEOUT_MS` | `4000` | Each health probe times out after this duration in milliseconds. |
-| `HOST_REPL_HUB_URL` | — | `dist/cli/agent.js` connects to this Hub base URL. |
-| `HOST_REPL_NODE_TOKEN` | — | `dist/cli/agent.js` authenticates with this per-node Bearer token. |
-| `HOST_REPL_NODE_ID` | — | `dist/cli/agent.js` sends this explicit node ID header. |
-| `HOST_REPL_AGENT_TRANSPORT` | `auto` | `dist/cli/agent.js` uses `auto`, `ws`, or `sse` transport. |
+| `HOST_REPL_HUB_URL` | — | `dist/cli/agent.js` connects to this Hub base URL (also `--connect`). |
+| `HOST_REPL_NODE_TOKEN` | — | `dist/cli/agent.js` authenticates with this per-node Bearer token (overrides saved credentials and enrollment). |
+| `HOST_REPL_NODE_ID` | Normalized hostname | `dist/cli/agent.js` sends this explicit node ID header or registration ID (also `--node-id`). |
+| `HOST_REPL_ENROLL_TOKEN` | — | `dist/cli/agent.js` auto-registers with `POST /agent/register` when no explicit or saved token exists (also `--enroll`). |
+| `HOST_REPL_CREDENTIALS_PATH` | `<stateDir>/agent-credentials.json` | `dist/cli/agent.js` persists per-hub auto-enrolled tokens here with mode `0600` (also `--credentials`). |
+| `HOST_REPL_NODE_DESC` | — | Optional machine description sent during auto-enrollment (also `--description`). |
+| `HOST_REPL_NODE_TAGS` | — | Optional comma-separated tags sent during auto-enrollment (also `--tags`). |
+| `HOST_REPL_AGENT_TRANSPORT` | `auto` | `dist/cli/agent.js` uses `auto`, `ws`, or `sse` transport (also `--transport`). |
+
+## Cloudflare Worker Enrollment
+
+Configure these secrets/vars on the Worker Hub (`worker/wrangler.jsonc` or `wrangler secret put`):
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `ENROLL_TOKEN` | — | Secret Bearer token required by `POST /agent/register` to enable zero-disconnect dynamic enrollment. |
+| `ENROLL_AUTO_APPROVE` | `1` | Set `1` to activate enrolled machines immediately, or `0` to queue them as `pending` for Dashboard/API approval. |
+| `MAX_DYNAMIC_NODES` | `50` | Maximum number of dynamically enrolled machines stored in DO SQLite (clamped to `1..500`). |
 
 ## External IdP (SSO) Variables
 
@@ -86,6 +100,7 @@ Configure these variables on the Hub to enable `shell_bg_start(..., notify_on_ex
 ```text
 ~/.local/share/host-repl-mcp/
 ├── token                 # Static Bearer token (0600)
+├── agent-credentials.json # Auto-enrolled per-hub agent tokens (0600)
 ├── mcp-servers.json      # Upstream MCP server definitions
 ├── audit.jsonl           # Tool and Hub audit log
 ├── oauth-state.json      # Inbound OAuth 2.1 clients and tokens
