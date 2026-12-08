@@ -283,6 +283,9 @@ const DASHBOARD = `
 .monitor .glass { border-radius: .4em; }
 .monitor .leg { display: block; width: 5.4em; height: 3.4em; margin-inline: auto; background: var(--metal); }
 .monitor .foot { display: block; width: 11.8em; height: .8em; margin-inline: auto; border-radius: .5em .5em 0 0; background: var(--metal-2); }
+.tablet .scr { width: 22em; height: 15.4em; padding: .8em; border-radius: 1.5em; }
+.tablet .glass { border-radius: .8em; padding: 1em 1.15em; }
+.tablet .glass i { font-size: 1.05em; }
 .phone .scr { width: 9.6em; height: 18.6em; padding: .6em; border-radius: 1.7em; }
 .phone .glass { border-radius: 1.2em; padding: 1.5em .9em; }
 .phone .glass i { font-size: .95em; white-space: normal; overflow-wrap: anywhere; flex: 0 1 auto; }

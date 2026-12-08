@@ -129,6 +129,31 @@ describe("dashboard page", () => {
     expect(JSON.parse(boot).initial.audit[0].args.command).toContain("</script>");
   });
 
+  it("draws tablets as tablets even when tagged with android or phone", () => {
+    const html = renderDashboardPage();
+    expect(html).toContain(".tablet .scr");
+    expect(html).toContain(".tablet .eq");
+    expect(html).toContain(".tablet .cloud");
+
+    const kindOfMatch = /var KINDS = \[.*?\];\s*function kindOf\(n\) \{.*?\n {2}\}/s.exec(
+      DASHBOARD_CLIENT,
+    );
+    expect(kindOfMatch).not.toBeNull();
+    const kindOf = vm.runInNewContext(`${kindOfMatch?.[0]}; kindOf`) as (n: {
+      tags?: string[];
+      platform?: string;
+    }) => string;
+
+    expect(
+      kindOf({ tags: ["android", "xiaomi", "tablet", "phone", "mobile"], platform: "android" }),
+    ).toBe("tablet");
+    expect(kindOf({ tags: ["ipad"], platform: "ios" })).toBe("tablet");
+    expect(kindOf({ tags: ["pad"], platform: "android" })).toBe("tablet");
+    expect(kindOf({ tags: ["tablet"], platform: "win32" })).toBe("tablet");
+    expect(kindOf({ platform: "ipados" })).toBe("tablet");
+    expect(kindOf({ tags: ["android", "phone", "mobile"], platform: "android" })).toBe("phone");
+  });
+
   it("asks for nothing outside the hub", () => {
     for (const html of everyPage()) {
       expect(html).not.toMatch(/(?:src|href)="(?:https?:)?\/\//);

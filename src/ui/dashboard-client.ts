@@ -118,7 +118,8 @@ export const DASHBOARD_CLIENT = String.raw`
   }
 
   var KINDS = [
-    ["phone", ["phone", "mobile", "android", "ios", "tablet"]],
+    ["tablet", ["tablet", "ipad", "ipados", "pad"]],
+    ["phone", ["phone", "mobile", "android", "ios"]],
     ["laptop", ["laptop", "notebook", "macbook"]],
     ["monitor", ["desktop", "workstation", "pc", "imac"]],
     ["server", ["server", "vps", "cloud", "nas", "hub"]],
@@ -346,7 +347,7 @@ export const DASHBOARD_CLIENT = String.raw`
     setText(d.status, statusOf(n));
     d.b.classList.toggle("off", !n.online);
     d.b.setAttribute("aria-pressed", String(filter.machine === n.id));
-    var runs = entries.filter(function (r) { return r.tool && r.machine === n.id; }).slice(0, d.kind === "phone" ? 2 : 5).reverse();
+    var runs = entries.filter(function (r) { return r.tool && r.machine === n.id; }).slice(0, d.kind === "phone" ? 2 : d.kind === "tablet" ? 4 : 5).reverse();
     var last = runs.length ? runs[runs.length - 1].key : "";
     if (d.last === last || (!last && d.last)) return;
     if (d.glass) {
@@ -382,7 +383,7 @@ export const DASHBOARD_CLIENT = String.raw`
    * The desk takes two shelves at most, because the activity list below is the main content. If the
    * machines need more, those used last stand on it and a cabinet at the end holds the others.
    */
-  var WIDTH = { laptop: 330, monitor: 280, server: 150, phone: 96, cabinet: 170 };
+  var WIDTH = { laptop: 330, monitor: 280, tablet: 220, server: 150, phone: 96, cabinet: 170 };
   var BAYS = 8;
   var crowded = false, lineup = [], picked = {}, cabinet = null, snug = { room: 0, shelves: 0, u: 1 };
 

@@ -20,7 +20,7 @@ export const PLAY_CSS = `
 .cloud svg { display: block; width: 100%; overflow: visible; fill: var(--cloud); animation: drift 2.4s ease-in-out infinite alternate; }
 .cloud u { --i: 0; position: absolute; top: 88%; left: calc(16% + var(--i) * 13.5%); width: .34em; height: 1.7em; border-radius: 1em; background: var(--drop); animation: rain .75s linear infinite; animation-delay: calc(var(--i) * -.29s); }
 .cloud u:nth-of-type(2) { --i: 1; } .cloud u:nth-of-type(3) { --i: 2; } .cloud u:nth-of-type(4) { --i: 3; } .cloud u:nth-of-type(5) { --i: 4; } .cloud u:nth-of-type(6) { --i: 5; }
-.laptop .cloud, .monitor .cloud, .phone .cloud { bottom: auto; top: -1.4em; }
+.laptop .cloud, .monitor .cloud, .tablet .cloud, .phone .cloud { bottom: auto; top: -1.4em; }
 .phone .cloud { width: 10.6em; margin-left: -5.3em; }
 @keyframes drift { from { transform: translateX(-.6em); } to { transform: translateX(.6em); } }
 @keyframes rain { 0% { transform: translateY(-1em); opacity: 0; } 20%, 70% { opacity: 1; } 100% { transform: translateY(5em); opacity: 0; } }
@@ -71,6 +71,7 @@ export const PLAY_CSS = `
 .ball::before { content: ""; position: absolute; left: calc(50% - 1px); bottom: 100%; width: 2px; height: 25rem; background: var(--metal-2); }
 .ball svg { display: block; border-radius: 50%; background: var(--rack); overflow: hidden; }
 .eq { position: absolute; z-index: 2; inset: .9em; display: flex; align-items: end; gap: .5em; padding: 1em 1.2em; border-radius: .5em; background: var(--screen); overflow: hidden; }
+.tablet .eq { inset: .8em; padding: 1em 1.15em; border-radius: .8em; }
 .phone .eq { inset: .6em; padding: 1.4em .8em; border-radius: 1.2em; gap: .3em; }
 .eq i { flex: 1; height: 100%; border-radius: .2em .2em 0 0; transform-origin: bottom; animation: eq .5s ease-in-out infinite alternate; }
 @keyframes eq { from { transform: scaleY(.12); } to { transform: scaleY(.95); } }
