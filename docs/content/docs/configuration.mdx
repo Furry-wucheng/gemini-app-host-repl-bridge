@@ -50,7 +50,10 @@ description: Reference for environment variables and state directory files.
 | `HOST_REPL_HUB_URL` | — | `dist/cli/agent.js` connects to this Hub base URL (also `--connect`). |
 | `HOST_REPL_NODE_TOKEN` | — | `dist/cli/agent.js` authenticates with this per-node Bearer token (overrides saved credentials and enrollment). |
 | `HOST_REPL_NODE_ID` | Normalized hostname | `dist/cli/agent.js` sends this explicit node ID header or registration ID (also `--node-id`). |
-| `HOST_REPL_ENROLL_TOKEN` | — | `dist/cli/agent.js` auto-registers with `POST /agent/register` when no explicit or saved token exists (also `--enroll`). |
+| `HOST_REPL_ENROLL_TOKEN` | — | Shared enrollment Bearer token. On Node.js Hub (`server.js`), enables `POST /agent/register`; on `agent.js`, triggers auto-registration when no explicit or saved token exists (also `--enroll`). |
+| `HOST_REPL_ENROLL_AUTO_APPROVE` | `1` | Node.js Hub setting: `1` activates newly enrolled hosts immediately; `0` queues them as `pending` for Dashboard/API approval. |
+| `HOST_REPL_MAX_DYNAMIC_NODES` | `50` | Node.js Hub maximum dynamically enrolled hosts (clamped to `1..500`). |
+| `HOST_REPL_DYNAMIC_NODES_FILE` | `<stateDir>/dynamic-nodes.json` | Node.js Hub atomic `0600` JSON store for dynamically enrolled nodes (SHA-256 token hashes) and persisted `default_node`. |
 | `HOST_REPL_CREDENTIALS_PATH` | `<stateDir>/agent-credentials.json` | `dist/cli/agent.js` persists per-hub auto-enrolled tokens here with mode `0600` (also `--credentials`). |
 | `HOST_REPL_NODE_DESC` | — | Optional machine description sent during auto-enrollment (also `--description`). |
 | `HOST_REPL_NODE_TAGS` | — | Optional comma-separated tags sent during auto-enrollment (also `--tags`). |
@@ -101,6 +104,7 @@ Configure these variables on the Hub to enable `shell_bg_start(..., notify_on_ex
 ~/.local/share/host-repl-mcp/
 ├── token                 # Static Bearer token (0600)
 ├── agent-credentials.json # Auto-enrolled per-hub agent tokens (0600)
+├── dynamic-nodes.json     # Node.js Hub dynamically enrolled nodes & default_node (0600)
 ├── mcp-servers.json      # Upstream MCP server definitions
 ├── audit.jsonl           # Tool and Hub audit log
 ├── oauth-state.json      # Inbound OAuth 2.1 clients and tokens

@@ -108,7 +108,7 @@ node dist/cli/server.js
 使用一台带 OAuth 2.1 的中心 Hub，将多台设备（macOS、Windows、Linux 服务器、Android 手机）接入同一个 MCP 连接器：
 
 1. 创建 `nodes.json`（参考 `nodes.example.json`），定义 `local_node` 与类型为 `agent`、`http` 或 `ssh` 的远程 `nodes`。
-2. 使用 `HOST_REPL_NODES_CONFIG=/path/to/nodes.json` 启动 Hub（支持 `SIGHUP` 热重载及周期性 SSH/HTTP 健康探测）。
+2. 使用 `HOST_REPL_NODES_CONFIG=/path/to/nodes.json` 启动 Hub（支持 `SIGHUP` 热重载、周期性 SSH/HTTP 健康探测，以及基于 `HOST_REPL_ENROLL_TOKEN` 的零断联动态主机自动注册与控制面板/API 审批、轮换、删除）。
    控制面板根据每个节点的 `tags` 绘制对应外观：`laptop`、`desktop`、`phone` 或 `server`。未设置时按平台判断。
 3. 通过 `node dist/cli/agent.js --connect https://your-hub.example.com` 连接反向隧道 Agent（默认支持 WebSocket `/agent/ws` 并自动回退到 SSE `/agent/stream`；可通过 `--transport ws|sse|auto` 覆盖）。
 
