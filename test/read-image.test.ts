@@ -96,12 +96,12 @@ describe("read_image MCP tool", () => {
     const standaloneTools = await listTools(false);
     expect(standaloneTools).not.toContain("read_image");
     expect(standaloneTools).not.toContain("list_nodes");
-    expect(standaloneTools).toHaveLength(8);
+    expect(standaloneTools).toHaveLength(9);
 
     const hubTools = await listTools(true);
     expect(hubTools).toContain("read_image");
     expect(hubTools).toContain("list_nodes");
-    expect(hubTools).toHaveLength(10);
+    expect(hubTools).toHaveLength(11);
 
     shellRuntime.cleanupAll();
   });

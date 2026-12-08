@@ -208,6 +208,7 @@ describe("host-repl-mcp end-to-end", () => {
         "shell_session_reset",
         "shell_bg_start",
         "shell_bg_status",
+        "shell_bg_input",
         "shell_bg_kill",
         "js_eval",
         "js_reset",
@@ -314,6 +315,26 @@ describe("host-repl-mcp end-to-end", () => {
 
     const bgKill = await callTool("shell_bg_kill", { job_id: jobId });
     expect(bgKill.data.was_running).toBe(true);
+
+    // Interactive PTY job with sensitive input redaction
+    const ptyStart = await callTool("shell_bg_start", {
+      command: 'printf "CODE:"; read -r code; echo "OK:$code"',
+      pty: true,
+      login: false,
+    });
+    expect(ptyStart.isError).toBe(false);
+    expect(ptyStart.data.pty).toBe(true);
+    await new Promise((r) => setTimeout(r, 150));
+
+    const ptyIn = await callTool("shell_bg_input", {
+      job_id: String(ptyStart.data.job_id),
+      input: "654321",
+      sensitive: true,
+      wait_ms: 1500,
+    });
+    expect(ptyIn.isError).toBe(false);
+    expect(ptyIn.data.running).toBe(false);
+    expect(String(ptyIn.data.stdout)).toContain("OK:654321");
   });
 
   it("supports persistent JS REPL, top-level await, concurrent cwd isolation, and reset", async () => {

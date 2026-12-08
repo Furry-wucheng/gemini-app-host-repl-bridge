@@ -43,7 +43,7 @@ npm run lint      # Biome lint & format check
 
 - `shell_exec`: Run shell commands on the host with optional `cwd`, `env`, `timeout_ms`, and `session_id` (persists `cwd` across calls).
 - `shell_session_reset`: Reset a shell session (`*` clears all).
-- `shell_bg_start` / `shell_bg_status` / `shell_bg_kill`: Manage background shell processes, with optional `notify_on_exit` SMTP wake-up emails (`[REPL-DONE:<job_id>]`) across local and remote nodes.
+- `shell_bg_start` / `shell_bg_status` / `shell_bg_input` / `shell_bg_kill`: Manage background shell processes, allocate optional `node-pty` pseudo-terminals (`pty: true`), send multi-turn interactive input (`shell_bg_input`), and trigger `notify_on_exit` SMTP wake-up emails (`[REPL-DONE:<job_id>]`) across local and remote nodes.
 - `js_eval`: Persistent Node.js `vm.Context` REPL supporting `require`, dynamic `import()`, `fetch`, console capture, and top-level `await` (last result in `$_`).
 - `js_reset`: Reset a JS REPL session (`*` clears all).
 - `read_image`: Read an image file from any node (Node.js, Go/Android agent, or SSH) and return it as a native MCP image block.

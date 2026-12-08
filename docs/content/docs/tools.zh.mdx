@@ -26,11 +26,24 @@ Host REPL Bridge 提供 8 个核心 MCP 工具。多节点 Hub 模式额外提�
 
 `shell_session_reset` 清除指定 Shell 会话保存的 `cwd` 和 `env`。你传入 `session_id: "*"` 来清除全部 Shell 会话。
 
-### `shell_bg_start`、`shell_bg_status`、`shell_bg_kill`
+### `shell_bg_start`、`shell_bg_status`、`shell_bg_input`、`shell_bg_kill`
 
-- `shell_bg_start` 启动一个后台命令并返回 `job_id` 和 `pid`。
+- `shell_bg_start` 启动一个后台命令并返回 `job_id` 和 `pid`。你传入 `pty: true` 时，该工具通过 `node-pty` 分配伪终端，以支持 `sudo`、`ssh` 或 TOTP 校验等交互式提示。如果 `node-pty` 加载失败，`shell_bg_start` 会直接返回错误。
 - `shell_bg_status` 返回指定 `job_id` 的状态、近期输出及可选的 `wake` 投递状态；你省略 `job_id` 时，该工具列出全部后台任务。
+- `shell_bg_input` 向运行中的后台任务写入文本、密码、TOTP 验证码或控制字符，并返回 `wait_ms` 窗口内产生的新增输出。
 - `shell_bg_kill` 向指定后台任务发送 `SIGTERM`、`SIGKILL`、`SIGINT` 或 `SIGHUP` 信号。
+
+#### 交互式 PTY 模式（`pty` 与 `shell_bg_input`）
+
+你使用 `shell_bg_start(..., pty: true)` 启动交互式任务，并使用 `shell_bg_input` 发送后续输入：
+
+| 参数 | 类型 | 说明 |
+| --- | --- | --- |
+| `job_id` | `string`（必填） | `shell_bg_input` 将输入发送到该运行中的后台任务 ID。 |
+| `input` | `string`（必填） | `shell_bg_input` 向任务写入该文本或控制序列（例如 `\u0003` 表示 Ctrl+C）。 |
+| `append_newline` | `boolean` | `shell_bg_input` 在 `input` 后追加回车（PTY 追加 `\r`，普通管道追加 `\n`，默认 `true`）。 |
+| `wait_ms` | `number` | `shell_bg_input` 在写入后最多等待该毫秒数以收集新输出（默认 `1500`，上限 `30000`）。 |
+| `sensitive` | `boolean` | 你设置 `sensitive: true` 时，`shell_bg_input` 在审计日志中将 `input` 替换为 `[REDACTED]`。 |
 
 #### 退出邮件唤醒回调（`notify_on_exit`）
 

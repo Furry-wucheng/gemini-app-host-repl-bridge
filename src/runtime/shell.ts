@@ -42,12 +42,59 @@ export interface ShellSession {
   updatedAt: number;
 }
 
+export interface PtyProcess {
+  pid: number;
+  write(data: string): void;
+  kill(signal?: string): void;
+  onData(cb: (data: string) => void): unknown;
+  onExit(cb: (e: { exitCode: number; signal?: number }) => void): unknown;
+}
+
+export interface NodePtyModule {
+  spawn(
+    file: string,
+    args: string[] | string,
+    options: {
+      name?: string;
+      cols?: number;
+      rows?: number;
+      cwd?: string;
+      env?: Record<string, string>;
+    },
+  ): PtyProcess;
+}
+
+export type PtyLoader = () => Promise<{ mod: NodePtyModule | null; error: string | null }>;
+
+let nodePtyCache: { mod: NodePtyModule | null; error: string | null } | null = null;
+
+async function loadNodePty(): Promise<{ mod: NodePtyModule | null; error: string | null }> {
+  if (nodePtyCache) return nodePtyCache;
+  let lastError = "node-pty is not installed";
+  for (const pkg of ["@lydell/node-pty", "node-pty"]) {
+    try {
+      const loaded = (await import(pkg)) as NodePtyModule & { default?: NodePtyModule };
+      const mod = typeof loaded.spawn === "function" ? loaded : loaded.default;
+      if (mod && typeof mod.spawn === "function") {
+        nodePtyCache = { mod, error: null };
+        return nodePtyCache;
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  nodePtyCache = { mod: null, error: lastError };
+  return nodePtyCache;
+}
+
 export interface BackgroundJob {
   id: string;
   command: string;
   cwd: string;
   pid: number | undefined;
-  child: ChildProcess;
+  pty: boolean;
+  child: ChildProcess | null;
+  ptyProcess: PtyProcess | null;
   running: boolean;
   startedAt: number;
   finishedAt: number | null;
@@ -59,6 +106,7 @@ export interface BackgroundJob {
   stderrTruncated: boolean;
   closed: boolean;
   exitListeners: Array<() => void>;
+  dataListeners: Array<(stream: "stdout" | "stderr", chunk: Buffer) => void>;
 }
 
 export interface ShellExecParams {
@@ -93,6 +141,15 @@ export interface ShellBgStartParams {
   session_id?: string;
   shell?: string;
   login?: boolean;
+  pty?: boolean;
+}
+
+export interface ShellBgInputParams {
+  job_id: string;
+  input: string;
+  append_newline?: boolean;
+  wait_ms?: number;
+  sensitive?: boolean;
 }
 
 export interface ShellBgStatusParams {
@@ -239,11 +296,16 @@ function appendRollingBuffer(
 
 export class ShellRuntime {
   private readonly isShellEnvLoaded: () => boolean;
+  private readonly loadPty: PtyLoader;
   private readonly sessions = new Map<string, ShellSession>();
   private readonly bgJobs = new Map<string, BackgroundJob>();
 
-  constructor({ isShellEnvLoaded = () => false }: { isShellEnvLoaded?: () => boolean } = {}) {
+  constructor({
+    isShellEnvLoaded = () => false,
+    loadPty = loadNodePty,
+  }: { isShellEnvLoaded?: () => boolean; loadPty?: PtyLoader } = {}) {
     this.isShellEnvLoaded = isShellEnvLoaded;
+    this.loadPty = loadPty;
   }
 
   getSession(sessionId: string): ShellSession {
@@ -416,7 +478,15 @@ export class ShellRuntime {
     });
   }
 
-  startBackground({ command, cwd, env, session_id, shell, login }: ShellBgStartParams) {
+  async startBackground({
+    command,
+    cwd,
+    env,
+    session_id,
+    shell,
+    login,
+    pty = false,
+  }: ShellBgStartParams) {
     if (typeof command !== "string" || !command.trim()) {
       throw new Error("Parameter 'command' must be a non-empty string.");
     }
@@ -432,20 +502,50 @@ export class ShellRuntime {
     };
 
     const jobId = `bg_${crypto.randomBytes(4).toString("hex")}`;
-    const child = spawn(shellPath, buildShellArgs(shellPath, command, useLogin), {
-      cwd: effectiveCwd,
-      env: mergedEnv,
-      detached: !IS_WIN,
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    const shellArgs = buildShellArgs(shellPath, command, useLogin);
+
+    let child: ChildProcess | null = null;
+    let ptyProcess: PtyProcess | null = null;
+    let pid: number | undefined;
+
+    if (pty) {
+      const { mod, error } = await this.loadPty();
+      if (!mod) {
+        throw new Error(
+          `PTY mode unavailable: node-pty failed to load (${error || "not installed"})`,
+        );
+      }
+      const ptyEnv: Record<string, string> = {};
+      for (const [k, v] of Object.entries(mergedEnv)) {
+        if (typeof v === "string") ptyEnv[k] = v;
+      }
+      ptyProcess = mod.spawn(shellPath, shellArgs, {
+        name: "xterm-256color",
+        cols: 120,
+        rows: 30,
+        cwd: effectiveCwd,
+        env: ptyEnv,
+      });
+      pid = ptyProcess.pid;
+    } else {
+      child = spawn(shellPath, shellArgs, {
+        cwd: effectiveCwd,
+        env: mergedEnv,
+        detached: !IS_WIN,
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      pid = child.pid;
+    }
 
     const job: BackgroundJob = {
       id: jobId,
       command,
       cwd: effectiveCwd,
-      pid: child.pid,
+      pid,
+      pty: Boolean(pty),
       child,
+      ptyProcess,
       running: true,
       startedAt: Date.now(),
       finishedAt: null,
@@ -457,19 +557,18 @@ export class ShellRuntime {
       stderrTruncated: false,
       closed: false,
       exitListeners: [],
+      dataListeners: [],
     };
 
-    child.stdout.on("data", (chunk: Buffer) => {
-      const res = appendRollingBuffer(job.stdout, chunk, BG_BUFFER_MAX_BYTES);
-      job.stdout = res.buf;
-      if (res.truncated) job.stdoutTruncated = true;
-    });
-
-    child.stderr.on("data", (chunk: Buffer) => {
-      const res = appendRollingBuffer(job.stderr, chunk, BG_BUFFER_MAX_BYTES);
-      job.stderr = res.buf;
-      if (res.truncated) job.stderrTruncated = true;
-    });
+    const emitData = (stream: "stdout" | "stderr", chunk: Buffer) => {
+      for (const cb of [...job.dataListeners]) {
+        try {
+          cb(stream, chunk);
+        } catch {
+          // Ignore listener errors
+        }
+      }
+    };
 
     const notifyExit = () => {
       if (job.closed) return;
@@ -484,32 +583,64 @@ export class ShellRuntime {
       }
     };
 
-    child.on("exit", (code, signal) => {
-      job.running = false;
-      job.exitCode = code;
-      job.signal = signal || null;
-      job.finishedAt = Date.now();
-    });
+    if (ptyProcess) {
+      ptyProcess.onData((data: string) => {
+        const chunk = Buffer.from(data, "utf8");
+        const res = appendRollingBuffer(job.stdout, chunk, BG_BUFFER_MAX_BYTES);
+        job.stdout = res.buf;
+        if (res.truncated) job.stdoutTruncated = true;
+        emitData("stdout", chunk);
+      });
 
-    child.on("close", (code, signal) => {
-      job.running = false;
-      if (job.exitCode === null) job.exitCode = code;
-      if (job.signal === null) job.signal = signal || null;
-      if (job.finishedAt === null) job.finishedAt = Date.now();
-      notifyExit();
-    });
+      ptyProcess.onExit(({ exitCode, signal }) => {
+        job.running = false;
+        job.exitCode = exitCode;
+        job.signal = signal ? (`SIG${signal}` as NodeJS.Signals) : null;
+        job.finishedAt = Date.now();
+        notifyExit();
+      });
+    } else if (child) {
+      child.stdout?.on("data", (chunk: Buffer) => {
+        const res = appendRollingBuffer(job.stdout, chunk, BG_BUFFER_MAX_BYTES);
+        job.stdout = res.buf;
+        if (res.truncated) job.stdoutTruncated = true;
+        emitData("stdout", chunk);
+      });
 
-    child.on("error", (err) => {
-      job.running = false;
-      job.finishedAt = Date.now();
-      const res = appendRollingBuffer(
-        job.stderr,
-        `\n[spawn error] ${err.message}\n`,
-        BG_BUFFER_MAX_BYTES,
-      );
-      job.stderr = res.buf;
-      notifyExit();
-    });
+      child.stderr?.on("data", (chunk: Buffer) => {
+        const res = appendRollingBuffer(job.stderr, chunk, BG_BUFFER_MAX_BYTES);
+        job.stderr = res.buf;
+        if (res.truncated) job.stderrTruncated = true;
+        emitData("stderr", chunk);
+      });
+
+      child.on("exit", (code, signal) => {
+        job.running = false;
+        job.exitCode = code;
+        job.signal = signal || null;
+        job.finishedAt = Date.now();
+      });
+
+      child.on("close", (code, signal) => {
+        job.running = false;
+        if (job.exitCode === null) job.exitCode = code;
+        if (job.signal === null) job.signal = signal || null;
+        if (job.finishedAt === null) job.finishedAt = Date.now();
+        notifyExit();
+      });
+
+      child.on("error", (err) => {
+        job.running = false;
+        job.finishedAt = Date.now();
+        const res = appendRollingBuffer(
+          job.stderr,
+          `\n[spawn error] ${err.message}\n`,
+          BG_BUFFER_MAX_BYTES,
+        );
+        job.stderr = res.buf;
+        notifyExit();
+      });
+    }
 
     this.bgJobs.set(jobId, job);
 
@@ -525,10 +656,106 @@ export class ShellRuntime {
     return {
       job_id: jobId,
       pid: job.pid,
+      pty: job.pty,
       cwd: job.cwd,
       command: job.command,
       started_at: new Date(job.startedAt).toISOString(),
     };
+  }
+
+  async sendBackgroundInput({
+    job_id,
+    input,
+    append_newline = true,
+    wait_ms = 1500,
+  }: ShellBgInputParams) {
+    if (!job_id) {
+      throw new Error("Parameter 'job_id' is required.");
+    }
+    if (typeof input !== "string") {
+      throw new Error("Parameter 'input' must be a string.");
+    }
+    const job = this.bgJobs.get(job_id);
+    if (!job) {
+      throw new Error(`Background job not found: ${job_id}`);
+    }
+    if (!job.running) {
+      throw new Error(`Background job is not running: ${job_id} (exit_code=${job.exitCode})`);
+    }
+
+    const payload = append_newline ? `${input}${job.pty ? "\r" : "\n"}` : input;
+    const waitMs = clamp(wait_ms, 0, 30_000, 1500);
+    const startedAt = Date.now();
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let maxTimer: NodeJS.Timeout | null = null;
+      let idleTimer: NodeJS.Timeout | null = null;
+
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (maxTimer) clearTimeout(maxTimer);
+        if (idleTimer) clearTimeout(idleTimer);
+        const dIdx = job.dataListeners.indexOf(onData);
+        if (dIdx >= 0) job.dataListeners.splice(dIdx, 1);
+        const eIdx = job.exitListeners.indexOf(onExit);
+        if (eIdx >= 0) job.exitListeners.splice(eIdx, 1);
+        resolve({
+          job_id: job.id,
+          pid: job.pid,
+          pty: job.pty,
+          running: job.running,
+          exit_code: job.exitCode,
+          signal: job.signal,
+          written_bytes: Buffer.byteLength(payload, "utf8"),
+          stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+          stderr: Buffer.concat(stderrChunks).toString("utf8"),
+          duration_ms: Date.now() - startedAt,
+        });
+      };
+
+      const onData = (stream: "stdout" | "stderr", chunk: Buffer) => {
+        if (stream === "stdout") stdoutChunks.push(chunk);
+        else stderrChunks.push(chunk);
+        if (waitMs > 0) {
+          if (idleTimer) clearTimeout(idleTimer);
+          idleTimer = setTimeout(finish, Math.min(250, waitMs));
+        }
+      };
+
+      const onExit = () => {
+        finish();
+      };
+
+      job.dataListeners.push(onData);
+      job.exitListeners.push(onExit);
+
+      try {
+        if (job.ptyProcess) {
+          job.ptyProcess.write(payload);
+        } else if (job.child?.stdin && !job.child.stdin.destroyed && job.child.stdin.writable) {
+          job.child.stdin.write(payload);
+        } else {
+          throw new Error(`Background job stdin is not writable: ${job_id}`);
+        }
+      } catch (err) {
+        const dIdx = job.dataListeners.indexOf(onData);
+        if (dIdx >= 0) job.dataListeners.splice(dIdx, 1);
+        const eIdx = job.exitListeners.indexOf(onExit);
+        if (eIdx >= 0) job.exitListeners.splice(eIdx, 1);
+        reject(err);
+        return;
+      }
+
+      if (waitMs === 0 || job.closed) {
+        finish();
+        return;
+      }
+      maxTimer = setTimeout(finish, waitMs);
+    });
   }
 
   onBackgroundExit(jobId: string, cb: () => void): void {
@@ -551,6 +778,7 @@ export class ShellRuntime {
         jobs: Array.from(this.bgJobs.values()).map((j) => ({
           job_id: j.id,
           pid: j.pid,
+          pty: j.pty,
           running: j.running,
           exit_code: j.exitCode,
           signal: j.signal,
@@ -578,6 +806,7 @@ export class ShellRuntime {
     return {
       job_id: job.id,
       pid: job.pid,
+      pty: job.pty,
       running: job.running,
       exit_code: job.exitCode,
       signal: job.signal,
@@ -603,6 +832,13 @@ export class ShellRuntime {
     const sig: NodeJS.Signals = allowedSignals.has(signal) ? signal : "SIGTERM";
 
     if (job.running) {
+      if (job.ptyProcess) {
+        try {
+          job.ptyProcess.kill(sig);
+        } catch {
+          // fallback below
+        }
+      }
       killProcessGroup(job.pid, sig);
     }
 
@@ -631,6 +867,13 @@ export class ShellRuntime {
   cleanupAll(): void {
     for (const job of this.bgJobs.values()) {
       if (job.running) {
+        if (job.ptyProcess) {
+          try {
+            job.ptyProcess.kill("SIGTERM");
+          } catch {
+            // fallback below
+          }
+        }
         killProcessGroup(job.pid, "SIGTERM");
       }
     }

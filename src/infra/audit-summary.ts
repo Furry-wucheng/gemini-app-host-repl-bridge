@@ -133,6 +133,20 @@ export function summarizeAuditOutput(
       }
       return undefined;
     }
+    case "shell_bg_input": {
+      if (failed) return compactTail(errText);
+      const stdout = typeof p.stdout === "string" ? p.stdout : "";
+      const stderr = typeof p.stderr === "string" ? p.stderr : "";
+      return (
+        compactTail(stdout) ??
+        compactTail(stderr) ??
+        (p.running === false && typeof p.exit_code === "number"
+          ? `exit ${p.exit_code}`
+          : typeof p.job_id === "string"
+            ? `sent to ${p.job_id}`
+            : undefined)
+      );
+    }
     case "shell_bg_kill": {
       if (failed) return compactTail(errText);
       return typeof p.job_id === "string" ? `killed ${p.job_id}` : undefined;

@@ -83,6 +83,14 @@ describe("summarizeAuditOutput", () => {
     expect(summarizeAuditOutput("shell_bg_start", { ok: true, job_id: "job_1", pid: 1234 })).toBe(
       "pid 1234 (job_1)",
     );
+    expect(
+      summarizeAuditOutput("shell_bg_input", {
+        job_id: "job_1",
+        running: false,
+        exit_code: 0,
+        stdout: "OK:done\n",
+      }),
+    ).toBe("OK:done");
     expect(summarizeAuditOutput("shell_bg_kill", { ok: true, job_id: "job_1" })).toBe(
       "killed job_1",
     );
