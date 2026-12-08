@@ -15,6 +15,7 @@ import { createBearerVerifier, readTokenOrThrow } from "../infra/auth.js";
 import { loadConfig } from "../infra/config.js";
 import { createMcpServer } from "../mcp/server.js";
 import { UpstreamMcpManager } from "../mcp/upstream/manager.js";
+import { BgWakeManager } from "../runtime/bg-wake.js";
 import { JsReplRuntime } from "../runtime/js-repl.js";
 import { ShellRuntime } from "../runtime/shell.js";
 import { hydrateProcessEnvFromUserShell, type ShellEnvStatus } from "../runtime/shell-env.js";
@@ -76,6 +77,8 @@ const nodeRegistry = new NodeRegistry({
   auditLogger,
 });
 
+const bgWakeManager = new BgWakeManager({ auditLogger });
+
 const makeMcpServer = () =>
   createMcpServer({
     shellRuntime,
@@ -87,6 +90,8 @@ const makeMcpServer = () =>
     getShellEnvStatus: () => ({ ...shellEnvStatus }),
     getUpstreamMcpStatus: () => upstreamMcp.status(),
     nodeRegistry: nodeRegistry.enabled ? nodeRegistry : undefined,
+    bgWakeManager,
+    localNodeId: config.hub.localNodeId,
   });
 
 if (stdioMode) {
@@ -94,6 +99,7 @@ if (stdioMode) {
   const transport = new StdioServerTransport();
   await server.connect(transport);
   process.stdin.on("close", () => {
+    bgWakeManager.cleanupAll();
     shellRuntime.cleanupAll();
     void nodeRegistry.cleanupAll();
     upstreamMcp.closeAll().finally(() => process.exit(0));
@@ -476,6 +482,7 @@ if (stdioMode) {
       transport.close().catch(() => {});
     }
     sessions.clear();
+    bgWakeManager.cleanupAll();
     shellRuntime.cleanupAll();
     void nodeRegistry.cleanupAll();
     upstreamMcp.closeAll().catch(() => {});

@@ -57,6 +57,8 @@ export interface BackgroundJob {
   stderr: Buffer;
   stdoutTruncated: boolean;
   stderrTruncated: boolean;
+  closed: boolean;
+  exitListeners: Array<() => void>;
 }
 
 export interface ShellExecParams {
@@ -453,6 +455,8 @@ export class ShellRuntime {
       stderr: Buffer.alloc(0),
       stdoutTruncated: false,
       stderrTruncated: false,
+      closed: false,
+      exitListeners: [],
     };
 
     child.stdout.on("data", (chunk: Buffer) => {
@@ -467,11 +471,32 @@ export class ShellRuntime {
       if (res.truncated) job.stderrTruncated = true;
     });
 
+    const notifyExit = () => {
+      if (job.closed) return;
+      job.closed = true;
+      const listeners = job.exitListeners.splice(0);
+      for (const cb of listeners) {
+        try {
+          cb();
+        } catch {
+          // Ignore listener errors
+        }
+      }
+    };
+
     child.on("exit", (code, signal) => {
       job.running = false;
       job.exitCode = code;
       job.signal = signal || null;
       job.finishedAt = Date.now();
+    });
+
+    child.on("close", (code, signal) => {
+      job.running = false;
+      if (job.exitCode === null) job.exitCode = code;
+      if (job.signal === null) job.signal = signal || null;
+      if (job.finishedAt === null) job.finishedAt = Date.now();
+      notifyExit();
     });
 
     child.on("error", (err) => {
@@ -483,6 +508,7 @@ export class ShellRuntime {
         BG_BUFFER_MAX_BYTES,
       );
       job.stderr = res.buf;
+      notifyExit();
     });
 
     this.bgJobs.set(jobId, job);
@@ -503,6 +529,18 @@ export class ShellRuntime {
       command: job.command,
       started_at: new Date(job.startedAt).toISOString(),
     };
+  }
+
+  onBackgroundExit(jobId: string, cb: () => void): void {
+    const job = this.bgJobs.get(jobId);
+    if (!job) {
+      throw new Error(`Background job not found: ${jobId}`);
+    }
+    if (job.closed) {
+      queueMicrotask(cb);
+      return;
+    }
+    job.exitListeners.push(cb);
   }
 
   getBackgroundStatus({ job_id, tail_bytes }: ShellBgStatusParams = {}) {
