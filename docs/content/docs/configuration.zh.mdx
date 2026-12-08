@@ -68,6 +68,19 @@ description: 环境变量与状态目录文件参考。
 | `HOST_REPL_IDP_ALLOWED_EMAILS` | — | 允许登录的邮箱白名单（逗号分隔）。 |
 | `HOST_REPL_IDP_ALLOWED_USERS` | — | 允许登录的 `sub` 或用户名白名单（逗号分隔）。 |
 
+## 后台任务退出邮件唤醒（SMTP）
+
+在 Hub 配置以下环境变量，即可为本机与所有远端节点启用 `shell_bg_start(..., notify_on_exit: true)` 退出唤醒邮件：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `HOST_REPL_SMTP_HOST` | `smtp.gmail.com` | TLS SMTP 服务器主机名。 |
+| `HOST_REPL_SMTP_PORT` | `465` | 隐式 TLS SMTP 端口。 |
+| `HOST_REPL_SMTP_USER` | — | SMTP 登录用户名与发件邮箱（开启唤醒必填）。 |
+| `HOST_REPL_SMTP_PASS` | — | SMTP 密码或 Gmail 应用专用密码（开启唤醒必填）。 |
+| `HOST_REPL_WAKE_TO` | `HOST_REPL_SMTP_USER` | `[REPL-DONE:<job_id>]` 唤醒邮件收件邮箱。 |
+| `HOST_REPL_WAKE_FROM_NAME` | `Host REPL Bridge` | 邮件 `From` 头中的发件人显示名称。 |
+
 ## 状态目录结构
 
 ```text

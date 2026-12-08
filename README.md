@@ -43,11 +43,11 @@ npm run lint      # Biome lint & format check
 
 - `shell_exec`: Run shell commands on the host with optional `cwd`, `env`, `timeout_ms`, and `session_id` (persists `cwd` across calls).
 - `shell_session_reset`: Reset a shell session (`*` clears all).
-- `shell_bg_start` / `shell_bg_status` / `shell_bg_kill`: Manage background shell processes.
+- `shell_bg_start` / `shell_bg_status` / `shell_bg_kill`: Manage background shell processes, with optional `notify_on_exit` SMTP wake-up emails (`[REPL-DONE:<job_id>]`) across local and remote nodes.
 - `js_eval`: Persistent Node.js `vm.Context` REPL supporting `require`, dynamic `import()`, `fetch`, console capture, and top-level `await` (last result in `$_`).
 - `js_reset`: Reset a JS REPL session (`*` clears all).
 - `read_image`: Read an image file from any node (Node.js, Go/Android agent, or SSH) and return it as a native MCP image block.
-- `host_status`: Inspect runtime status, active sessions, and background jobs.
+- `host_status`: Inspect runtime status, active sessions, background jobs, and `wake_mailer` configuration.
 
 ## Upstream MCP Tools in `js_eval`
 
@@ -83,6 +83,7 @@ Inside `js_eval`, use the global `mcp` object (lazy-connected, cached in `cache/
 - State dir: `~/.local/share/host-repl-mcp` (override with `HOST_REPL_DIR`)
 - Interactive shell env inheritance: enabled by default at server startup (captures exported env and `PATH` from your interactive login shell once, e.g. `~/.zshrc`, for both `shell_exec` and `js_eval`; disable with `HOST_REPL_INHERIT_SHELL_ENV=0`, tune timeout with `HOST_REPL_SHELL_ENV_TIMEOUT_MS`)
 - Audit log: `~/.local/share/host-repl-mcp/audit.jsonl` (disable with `HOST_REPL_AUDIT=0`)
+- Wake-on-exit SMTP (optional): set `HOST_REPL_SMTP_USER`, `HOST_REPL_SMTP_PASS`, and `HOST_REPL_WAKE_TO` (optional `HOST_REPL_SMTP_HOST`, `HOST_REPL_SMTP_PORT`, `HOST_REPL_WAKE_FROM_NAME`) on the Hub to enable `shell_bg_start(..., notify_on_exit: true)` callbacks
 - Direct stdio mode: `npm run stdio` (or `node dist/cli/server.js --stdio`)
 - Uninstall: `bash scripts/uninstall.sh`
 
