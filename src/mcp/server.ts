@@ -4,6 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { NodeRegistry } from "../hub/registry.js";
 import type { AuditLogger } from "../infra/audit.js";
+import { BgWakeManager, type RemoteBgStatusPayload } from "../runtime/bg-wake.js";
 import { readImageFile } from "../runtime/image.js";
 import type { JsReplRuntime } from "../runtime/js-repl.js";
 import type { ShellRuntime } from "../runtime/shell.js";
@@ -25,6 +26,8 @@ export interface McpServerDeps {
   getShellEnvStatus?: () => ShellEnvStatus;
   getUpstreamMcpStatus?: () => UpstreamServerStatus[];
   nodeRegistry?: NodeRegistry;
+  bgWakeManager?: BgWakeManager;
+  localNodeId?: string;
 }
 
 function summarizeForAudit(name: string, args: Record<string, unknown>): Record<string, unknown> {
@@ -34,6 +37,7 @@ function summarizeForAudit(name: string, args: Record<string, unknown>): Record<
       command: String(args.command ?? "").slice(0, 300),
       cwd: args.cwd ?? null,
       session_id: args.session_id ?? null,
+      ...(name === "shell_bg_start" && args.notify_on_exit ? { notify_on_exit: true } : {}),
     };
   }
   if (name === "js_eval") {
@@ -61,6 +65,19 @@ function jsonToolResult(payload: unknown, isError = false): CallToolResult {
   };
 }
 
+function parseJsonToolResult(result: CallToolResult): Record<string, unknown> | null {
+  const first = result.content?.[0];
+  if (first?.type !== "text") return null;
+  try {
+    const parsed = JSON.parse(first.text);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function createLocalToolExecutor(
   deps: Omit<McpServerDeps, "nodeRegistry">,
 ): (toolName: string, args: Record<string, unknown>) => Promise<CallToolResult> {
@@ -73,6 +90,8 @@ export function createLocalToolExecutor(
     shellEnvReady = null,
     getShellEnvStatus,
     getUpstreamMcpStatus,
+    bgWakeManager,
+    localNodeId = "local",
   } = deps;
 
   return async (toolName: string, args: Record<string, unknown>): Promise<CallToolResult> => {
@@ -99,15 +118,41 @@ export function createLocalToolExecutor(
           break;
         }
         case "shell_bg_start": {
-          payload = shellRuntime.startBackground(
-            args as unknown as Parameters<ShellRuntime["startBackground"]>[0],
+          const { notify_on_exit, wake_note, wake_tail_bytes, ...bgArgs } = args;
+          const wantWake = notify_on_exit === true;
+          if (wantWake) {
+            if (!bgWakeManager) {
+              throw new Error("Wake-on-exit manager is not available on this server.");
+            }
+            bgWakeManager.assertConfigured();
+          }
+          const started = shellRuntime.startBackground(
+            bgArgs as unknown as Parameters<ShellRuntime["startBackground"]>[0],
           );
+          if (wantWake && bgWakeManager) {
+            const wake = bgWakeManager.armLocal({
+              shellRuntime,
+              jobId: started.job_id,
+              node: localNodeId,
+              wakeNote: typeof wake_note === "string" ? wake_note : undefined,
+              wakeTailBytes: typeof wake_tail_bytes === "number" ? wake_tail_bytes : undefined,
+            });
+            payload = { ...started, wake };
+          } else {
+            payload = started;
+          }
           break;
         }
         case "shell_bg_status": {
-          payload = shellRuntime.getBackgroundStatus(
+          const status = shellRuntime.getBackgroundStatus(
             args as unknown as Parameters<ShellRuntime["getBackgroundStatus"]>[0],
           );
+          if (!("jobs" in status) && bgWakeManager) {
+            const wake = bgWakeManager.getRecord(localNodeId, status.job_id);
+            payload = wake ? { ...status, wake } : status;
+          } else {
+            payload = status;
+          }
           break;
         }
         case "shell_bg_kill": {
@@ -181,6 +226,7 @@ export function createLocalToolExecutor(
             shell: shellRuntime.getStats(),
             js_repl: jsRepl.getStats(),
             upstream_mcp: getUpstreamMcpStatus ? getUpstreamMcpStatus() : [],
+            wake_mailer: bgWakeManager ? bgWakeManager.getStatus() : null,
           };
           break;
         }
@@ -212,7 +258,15 @@ export function createLocalToolExecutor(
 export function createMcpServer(deps: McpServerDeps): McpServer {
   const { auditLogger, nodeRegistry } = deps;
   const hubEnabled = Boolean(nodeRegistry?.enabled);
-  const executeLocal = createLocalToolExecutor(deps);
+  const wakeManager = deps.bgWakeManager ?? new BgWakeManager({ auditLogger });
+  const resolvedLocalNodeId =
+    deps.localNodeId ??
+    (hubEnabled && nodeRegistry ? nodeRegistry.resolveNodeId(undefined) : "local");
+  const executeLocal = createLocalToolExecutor({
+    ...deps,
+    bgWakeManager: wakeManager,
+    localNodeId: resolvedLocalNodeId,
+  });
 
   const server = new McpServer(SERVER_INFO, {
     instructions:
@@ -242,6 +296,60 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
       if (!nodeRegistry.isLocalNode(targetNodeId)) {
         const callStarted = Date.now();
         try {
+          if (toolName === "shell_bg_start") {
+            const { notify_on_exit, wake_note, wake_tail_bytes, ...remoteBgArgs } = forwardArgs;
+            const wantWake = notify_on_exit === true;
+            if (wantWake) {
+              wakeManager.assertConfigured();
+            }
+            const result = await nodeRegistry.dispatch(targetNodeId, toolName, remoteBgArgs);
+            auditLogger?.write({
+              tool: toolName,
+              node: targetNodeId,
+              args: summarizeForAudit(toolName, rawArgs),
+              ok: !result.isError,
+              duration_ms: Date.now() - callStarted,
+            });
+            if (!result.isError && wantWake) {
+              const parsed = parseJsonToolResult(result);
+              const jobId = typeof parsed?.job_id === "string" ? parsed.job_id : "";
+              if (jobId) {
+                const wake = wakeManager.armRemote({
+                  jobId,
+                  node: targetNodeId,
+                  command:
+                    typeof parsed?.command === "string"
+                      ? parsed.command
+                      : String(remoteBgArgs.command ?? ""),
+                  cwd: typeof parsed?.cwd === "string" ? parsed.cwd : undefined,
+                  wakeNote: typeof wake_note === "string" ? wake_note : undefined,
+                  wakeTailBytes: typeof wake_tail_bytes === "number" ? wake_tail_bytes : undefined,
+                  pollStatus: async (id, tailBytes) => {
+                    const statusRes = await nodeRegistry.dispatch(targetNodeId, "shell_bg_status", {
+                      job_id: id,
+                      tail_bytes: tailBytes,
+                    });
+                    if (statusRes.isError) {
+                      const errPayload = parseJsonToolResult(statusRes);
+                      throw new Error(
+                        typeof errPayload?.error === "string"
+                          ? errPayload.error
+                          : "Remote shell_bg_status failed",
+                      );
+                    }
+                    const statusObj = parseJsonToolResult(statusRes);
+                    if (!statusObj || typeof statusObj.running !== "boolean") {
+                      throw new Error("Invalid remote shell_bg_status response");
+                    }
+                    return statusObj as unknown as RemoteBgStatusPayload;
+                  },
+                });
+                return jsonToolResult({ ...parsed, wake }, false);
+              }
+            }
+            return result;
+          }
+
           const result = await nodeRegistry.dispatch(targetNodeId, toolName, forwardArgs);
           auditLogger?.write({
             tool: toolName,
@@ -250,6 +358,19 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
             ok: !result.isError,
             duration_ms: Date.now() - callStarted,
           });
+          if (
+            toolName === "shell_bg_status" &&
+            !result.isError &&
+            typeof forwardArgs.job_id === "string"
+          ) {
+            const wake = wakeManager.getRecord(targetNodeId, forwardArgs.job_id);
+            if (wake) {
+              const parsed = parseJsonToolResult(result);
+              if (parsed) {
+                return jsonToolResult({ ...parsed, wake }, false);
+              }
+            }
+          }
           return result;
         } catch (err) {
           const error = err instanceof Error ? err.message : String(err);
@@ -379,7 +500,7 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
     "shell_bg_start",
     {
       description:
-        "Start a long-running unsandboxed background shell process (e.g. dev server, watch build, slow verify/test) and return its job_id and pid. Args: { command (required), cwd?, env?, session_id?, shell?, login? }.",
+        "Start a long-running unsandboxed background shell process (e.g. dev server, watch build, slow verify/test) and return its job_id and pid. Set notify_on_exit=true to send a wake-up email ([REPL-DONE:<job_id>]) when the job exits (works for both local and remote nodes via the Hub) so a temporary per-job Gmail monitor can resume the current Gemini session automatically. Args: { command (required), cwd?, env?, session_id?, shell?, login?, notify_on_exit?, wake_note?, wake_tail_bytes? }.",
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -400,6 +521,25 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           .optional()
           .describe(
             "Run as login shell (-lc). Defaults to false when startup shell environment snapshot is loaded, or true otherwise.",
+          ),
+        notify_on_exit: z
+          .boolean()
+          .optional()
+          .describe(
+            "If true, send a wake-up email with subject '[REPL-DONE:<job_id>]' via Hub SMTP when this job finishes, returning the exact gmail_filter to register as a temporary per-job schedule.",
+          ),
+        wake_note: z
+          .string()
+          .optional()
+          .describe(
+            "Optional continuation note or next-step instructions embedded in the wake-up email body.",
+          ),
+        wake_tail_bytes: z
+          .number()
+          .int()
+          .optional()
+          .describe(
+            "Max trailing bytes of stdout/stderr included in the wake-up email (default 8192, max 32768).",
           ),
       }),
     },
