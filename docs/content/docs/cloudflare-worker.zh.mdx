@@ -3,11 +3,18 @@ title: Cloudflare Worker Hub
 description: 你在 Cloudflare Workers 上托管多节点 Hub，无需管理 VPS。
 ---
 
-`worker/` 目录将多节点 Hub 部署到 Cloudflare Workers 免费套餐上。该 Worker 提供 OAuth 2.1、`/mcp` 接口、Fleet 控制面板以及远端节点路由，无需自备 VPS。
+`worker/` 目录将多节点 Hub 部署到 Cloudflare Workers 免费套餐上。该 Worker 提供 OAuth 2.1、`/mcp` 接口、Fleet 控制面板、动态主机自动注册以及远端节点路由，无需自备 VPS，也无需额外绑定 Workers KV。
 
 ## 使用限制
 
 Cloudflare Worker Hub 支持 `agent` 和 `http` 节点。该 Worker 自动忽略 `local_node` 和 `ssh` 配置。
+
+## 免费额度存储与前置拦截
+
+- Durable Object 将动态注册的主机（`registered_nodes`，仅保存 Token 的 SHA-256 哈希）、持久化默认机器（`hub_meta`）、OAuth 状态与审计日志直接存入内置 SQLite，无需创建 Workers KV 命名空间。
+- Worker 入口在唤醒 Durable Object 前执行无状态前置校验：直接响应 CORS `OPTIONS`（`204`），并在边缘拦截未开启、未授权或超长（`>64 KB`）的 `POST /agent/register`（`403`/`401`/`413`）及无效的 `GET /agent/ws`（`426`/`401`）。
+- 空闲 WebSocket `"ping"` / `"pong"` 保活由边缘自动回复，零 SQLite 写入。
+- 新增、批准、轮换或移除动态机器不会重新部署 Worker 或重置 Durable Object，其他在线 Agent 保持不断联。
 
 ## 部署 Worker
 
@@ -25,7 +32,18 @@ npx wrangler deploy
 npx wrangler secret put OAUTH_PASSWORD
 ```
 
-2. 你通过 `NODES_CONFIG` 配置多个节点，或通过 `NODE_ID` 与 `NODE_TOKEN` 配置单个节点：
+2. 你开启一条命令动态自动注册 *（推荐）*：
+
+```bash
+npx wrangler secret put ENROLL_TOKEN
+```
+
+可选 `wrangler.jsonc` 变量：
+
+- `ENROLL_AUTO_APPROVE`：默认 `"1"`，新机器注册后立即激活；设为 `"0"` 时进入 `pending` 队列，需人工批准后才可连接。
+- `MAX_DYNAMIC_NODES`：动态注册机器上限（默认 `"50"`，范围 `1..500`）。
+
+3. 你按需通过 `NODES_CONFIG`（多节点）或 `NODE_ID` 与 `NODE_TOKEN`（单节点）配置静态节点。同名 ID 下静态配置始终优先于动态记录：
 
 ```bash
 npx wrangler secret put NODES_CONFIG
@@ -48,7 +66,7 @@ npx wrangler secret put NODES_CONFIG
 }
 ```
 
-3. 你按需设置静态 Bearer Token 以直接访问 `/mcp`：
+4. 你按需设置静态 Bearer Token，用于直接访问 `/mcp` 与 `/api/nodes`：
 
 ```bash
 npx wrangler secret put HOST_REPL_TOKEN
@@ -56,7 +74,22 @@ npx wrangler secret put HOST_REPL_TOKEN
 
 ## 连接 Agent 与 MCP 客户端
 
-你在 Mac、Windows 或 Linux 机器上运行 Agent：
+### 自动注册（推荐）
+
+你在每台 Mac、Windows 或 Linux 机器上运行同一条命令：
+
+```bash
+HOST_REPL_ENROLL_TOKEN="your-enroll-token" \
+node dist/cli/agent.js --connect https://host-repl-hub.<your-subdomain>.workers.dev
+```
+
+首次启动时，Agent 调用 `POST /agent/register`（未传 `--node-id` 时默认使用规范化的 `os.hostname()`），将签发的单机 `nt_...` Token 保存到 `~/.local/share/host-repl-mcp/agent-credentials.json`（权限 `0600`），随后通过 `/agent/ws` 建立连接。后续重启自动复用本地凭据，不再重复注册。
+
+你可通过 `--enroll <token>`、`--node-id <name>`、`--description "<text>"`、`--tags "linux,server"` 或 `--credentials <path>` 覆盖默认参数。当 `ENROLL_AUTO_APPROVE=0` 时，待审批机器连接 `/agent/ws` 会收到 `403`，Agent 以 `5s`–`30s` 温和退避重试，不会重复注册。
+
+### 静态节点 Token
+
+你也可以继续使用预配置的静态 Token（优先级高于本地凭据与自动注册）：
 
 ```bash
 HOST_REPL_NODE_ID=mac \
@@ -64,4 +97,16 @@ HOST_REPL_NODE_TOKEN="replace-with-strong-random-token" \
 node dist/cli/agent.js --connect https://host-repl-hub.<your-subdomain>.workers.dev
 ```
 
-你在 MCP 客户端中填入 `https://host-repl-hub.<your-subdomain>.workers.dev/mcp`，并使用 `OAUTH_PASSWORD` 完成 OAuth 登录。
+你在 MCP 客户端中填入 `https://host-repl-hub.<your-subdomain>.workers.dev/mcp`，并使用 `OAUTH_PASSWORD` 完成 OAuth 登录。`pending` 状态的机器在获批前不会出现在 MCP `list_nodes` 中。
+
+## 管理已注册机器
+
+在控制面板（`/`）中选中机器后，你可以直接通过内联二次确认完成 **批准**（`pending` 状态）、**设为默认**、**轮换令牌**（新 Token 仅展示一次供复制）和 **移除**。
+
+你也可以携带控制面板会话 Cookie（写请求校验同源 `Origin`）或 Bearer Token（`HOST_REPL_TOKEN` 或 OAuth Access Token）调用 `/api/nodes` 接口，所有响应均返回 `Cache-Control: no-store`：
+
+- `GET /api/nodes` — 列出所有静态与动态机器（含 `pending`）、数量统计、`max_dynamic_nodes`、`dynamic_count` 与 `features`。
+- `POST /api/nodes/:id/approve` — 批准 `pending` 状态的动态机器（静态节点返回 `400`）。
+- `POST /api/nodes/:id/rotate-token` — 为动态机器签发新的一次性 `node_token`，并立即以关闭码 `4003` 断开旧 WebSocket。
+- `POST /api/nodes/:id/default` — 在 DO SQLite 中持久化任意 `active` 机器为 `default_node`（`pending` 返回 `409`）。
+- `DELETE /api/nodes/:id` — 删除动态机器及其缓存元信息，立即以关闭码 `4003` 断开连接，并在匹配时清除持久化 `default_node`（静态节点返回 `400`）。

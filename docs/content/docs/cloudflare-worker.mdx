@@ -3,11 +3,18 @@ title: Cloudflare Worker Hub
 description: You host a multi-node Hub on Cloudflare Workers without managing a VPS.
 ---
 
-The `worker/` directory deploys a multi-node Hub on the Cloudflare Workers Free plan. It serves OAuth 2.1, the `/mcp` endpoint, the Fleet Dashboard, and remote node routing without a VPS.
+The `worker/` directory deploys a multi-node Hub on the Cloudflare Workers Free plan. It serves OAuth 2.1, the `/mcp` endpoint, the Fleet Dashboard, dynamic host enrollment, and remote node routing without a VPS or a Workers KV binding.
 
 ## Limitations
 
 The Cloudflare Worker Hub supports `agent` and `http` nodes. It skips `local_node` and `ssh` entries.
+
+## Free-Tier Storage & Preflight
+
+- The Durable Object stores dynamically enrolled hosts (`registered_nodes`, keeping only SHA-256 token hashes), the persisted default machine (`hub_meta`), OAuth state, and audit logs in its embedded SQLite database. You do not need to create a Workers KV namespace.
+- The Worker entry runs a stateless preflight check before waking the Durable Object. It answers CORS `OPTIONS` (`204`) and rejects disabled, unauthorized, or oversized (`>64 KB`) `POST /agent/register` calls (`403`/`401`/`413`) and invalid `GET /agent/ws` requests (`426`/`401`) at the edge.
+- Idle WebSocket `"ping"` / `"pong"` keepalives use edge auto-response with zero SQLite writes.
+- Enrolling, approving, rotating, or removing a dynamic machine does not redeploy the Worker or reset the Durable Object, so unaffected agents stay connected.
 
 ## Deploy the Worker
 
@@ -25,7 +32,18 @@ npx wrangler deploy
 npx wrangler secret put OAUTH_PASSWORD
 ```
 
-2. You configure your nodes with `NODES_CONFIG` (for multiple nodes) or with `NODE_ID` and `NODE_TOKEN` (for one node):
+2. You enable one-command dynamic host enrollment *(recommended)*:
+
+```bash
+npx wrangler secret put ENROLL_TOKEN
+```
+
+Optional `wrangler.jsonc` vars:
+
+- `ENROLL_AUTO_APPROVE`: `"1"` (default) activates new machines immediately. Set `"0"` to queue new machines as `pending` until you approve them.
+- `MAX_DYNAMIC_NODES`: maximum dynamically enrolled machines (`"50"` by default, clamped to `1..500`).
+
+3. You optionally configure static nodes with `NODES_CONFIG` (for multiple nodes) or with `NODE_ID` and `NODE_TOKEN` (for one node). Static entries always take precedence over dynamic records with the same ID:
 
 ```bash
 npx wrangler secret put NODES_CONFIG
@@ -48,7 +66,7 @@ Example JSON value:
 }
 ```
 
-3. You optionally set a static Bearer token for direct `/mcp` access:
+4. You optionally set a static Bearer token for direct `/mcp` and `/api/nodes` access:
 
 ```bash
 npx wrangler secret put HOST_REPL_TOKEN
@@ -56,7 +74,22 @@ npx wrangler secret put HOST_REPL_TOKEN
 
 ## Connect an Agent and Client
 
-You run the agent on your Mac, Windows, or Linux machine:
+### Auto-Enrollment (Recommended)
+
+You run the same command on each Mac, Windows, or Linux machine:
+
+```bash
+HOST_REPL_ENROLL_TOKEN="your-enroll-token" \
+node dist/cli/agent.js --connect https://host-repl-hub.<your-subdomain>.workers.dev
+```
+
+On first start, the agent calls `POST /agent/register` (deriving `node_id` from `os.hostname()` unless you pass `--node-id`), saves the issued per-machine `nt_...` token to `~/.local/share/host-repl-mcp/agent-credentials.json` (`0600`), and connects over `/agent/ws`. Later restarts reuse the saved credential automatically.
+
+You can pass `--enroll <token>`, `--node-id <name>`, `--description "<text>"`, `--tags "linux,server"`, or `--credentials <path>` to override defaults. When `ENROLL_AUTO_APPROVE=0`, `/agent/ws` returns `403` while the machine awaits approval, and the agent retries with gentle `5s`–`30s` backoff without re-registering.
+
+### Static Node Token
+
+You can also connect with a pre-configured token (takes precedence over stored credentials and enrollment):
 
 ```bash
 HOST_REPL_NODE_ID=mac \
@@ -64,4 +97,16 @@ HOST_REPL_NODE_TOKEN="replace-with-strong-random-token" \
 node dist/cli/agent.js --connect https://host-repl-hub.<your-subdomain>.workers.dev
 ```
 
-You add `https://host-repl-hub.<your-subdomain>.workers.dev/mcp` in your MCP client and complete the OAuth login with `OAUTH_PASSWORD`.
+You add `https://host-repl-hub.<your-subdomain>.workers.dev/mcp` in your MCP client and complete the OAuth login with `OAUTH_PASSWORD`. Pending machines stay hidden from MCP `list_nodes` until approved.
+
+## Manage Enrolled Machines
+
+In the Dashboard (`/`), selecting a machine shows inline-confirmed controls for **Approve** (when `pending`), **Set as default**, **Rotate token** (displays the new token once to copy), and **Remove**.
+
+You can also call the `/api/nodes` endpoints with a Dashboard session cookie (same-origin `Origin` enforced on mutating requests) or a Bearer token (`HOST_REPL_TOKEN` or OAuth access token). Responses include `Cache-Control: no-store`:
+
+- `GET /api/nodes` — Lists all static and dynamic machines (including `pending`), counts, `max_dynamic_nodes`, `dynamic_count`, and `features`.
+- `POST /api/nodes/:id/approve` — Approves a `pending` dynamic machine (`400` on static nodes).
+- `POST /api/nodes/:id/rotate-token` — Issues a new one-time `node_token` and closes active WebSockets with code `4003`.
+- `POST /api/nodes/:id/default` — Persists `default_node` in DO SQLite for any `active` machine (`409` if `pending`).
+- `DELETE /api/nodes/:id` — Removes a dynamic machine and its cached metadata, closes active WebSockets with code `4003`, and clears persisted `default_node` if matched (`400` on static nodes).

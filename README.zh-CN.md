@@ -114,5 +114,5 @@ node dist/cli/server.js
 
 ## Serverless Hub（Cloudflare Workers）与 Android Go Agent
 
-- **Cloudflare Workers + Durable Objects Hub**：参见 [`worker/README.md`](worker/README.md)。
+- **Cloudflare Workers + Durable Objects Hub**：支持零断联主机自动注册（`ENROLL_TOKEN` + `--enroll` / `HOST_REPL_ENROLL_TOKEN`，基于 DO SQLite 持久化无需 KV，支持可选人工审批与控制面板/API 管理）。参见 [`worker/README.md`](worker/README.md)。
 - **Android Go Agent 与 Magisk/KernelSU 模块**：参见 [`android/README.md`](android/README.md)。

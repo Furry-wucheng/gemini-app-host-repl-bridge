@@ -72,14 +72,14 @@ npx wrangler deploy
 
 ### Option A: One-command auto-enrollment (recommended)
 
-Requires `ENROLL_TOKEN` set on the Worker. On first start, the agent calls `POST /agent/register`, receives a unique per-host `nt_...` token (stored only as a SHA-256 hash on the Hub), saves it locally with mode `0600`, and connects over `/agent/ws` without touching any other connected agent:
+Requires `ENROLL_TOKEN` set on the Worker. On first start, the agent calls `POST /agent/register`, receives a unique per-host `nt_...` token (stored only as a SHA-256 hash on the Hub), saves it to `~/.local/share/host-repl-mcp/agent-credentials.json` (`0600`), and connects over `/agent/ws` without touching any other connected agent:
 
 ```bash
 HOST_REPL_ENROLL_TOKEN="your-enroll-token" \
 node dist/cli/agent.js --connect https://host-repl-hub.<your-subdomain>.workers.dev
 ```
 
-Pass `--node-id <name>`, `--description "<text>"`, or `--tags "linux,gpu"` if you want to customize metadata instead of deriving the ID from the hostname. Subsequent restarts reuse the saved credential automatically. If `ENROLL_AUTO_APPROVE=0`, the host connects once approved (returning HTTP `403` while pending).
+Pass `--enroll <token>`, `--node-id <name>`, `--description "<text>"`, `--tags "linux,gpu"`, or `--credentials <path>` if you want to customize enrollment options instead of deriving the ID from the hostname. Subsequent restarts reuse the saved credential automatically. If `ENROLL_AUTO_APPROVE=0`, the host connects once approved (returning HTTP `403` while pending, with `5s`–`30s` backoff and no duplicate registration).
 
 ### Option B: Pre-configured static node token
 
