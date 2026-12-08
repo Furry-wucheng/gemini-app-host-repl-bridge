@@ -38,7 +38,16 @@ function summarizeForAudit(name: string, args: Record<string, unknown>): Record<
       command: String(args.command ?? "").slice(0, 300),
       cwd: args.cwd ?? null,
       session_id: args.session_id ?? null,
+      ...(name === "shell_bg_start" && args.pty ? { pty: true } : {}),
       ...(name === "shell_bg_start" && args.notify_on_exit ? { notify_on_exit: true } : {}),
+    };
+  }
+  if (name === "shell_bg_input") {
+    return {
+      node: args.node ?? null,
+      job_id: args.job_id ?? null,
+      input: args.sensitive ? "[REDACTED]" : String(args.input ?? "").slice(0, 120),
+      ...(args.sensitive ? { sensitive: true } : {}),
     };
   }
   if (name === "js_eval") {
@@ -127,7 +136,7 @@ export function createLocalToolExecutor(
             }
             bgWakeManager.assertConfigured();
           }
-          const started = shellRuntime.startBackground(
+          const started = await shellRuntime.startBackground(
             bgArgs as unknown as Parameters<ShellRuntime["startBackground"]>[0],
           );
           if (wantWake && bgWakeManager) {
@@ -154,6 +163,12 @@ export function createLocalToolExecutor(
           } else {
             payload = status;
           }
+          break;
+        }
+        case "shell_bg_input": {
+          payload = await shellRuntime.sendBackgroundInput(
+            args as unknown as Parameters<ShellRuntime["sendBackgroundInput"]>[0],
+          );
           break;
         }
         case "shell_bg_kill": {
@@ -533,6 +548,12 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
           .describe(
             "Run as login shell (-lc). Defaults to false when startup shell environment snapshot is loaded, or true otherwise.",
           ),
+        pty: z
+          .boolean()
+          .optional()
+          .describe(
+            "Allocate a pseudo-terminal (PTY) via node-pty for interactive commands (e.g. sudo, ssh, password/TOTP prompts). Defaults to false.",
+          ),
         notify_on_exit: z
           .boolean()
           .optional()
@@ -581,6 +602,40 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
       }),
     },
     (args) => executeTool("shell_bg_status", args),
+  );
+
+  server.registerTool(
+    "shell_bg_input",
+    {
+      description:
+        "Send input (text, password/TOTP, confirmation, or control characters) to a running background shell job and return newly produced output. Works best with jobs started with pty=true. Args: { job_id (required), input (required), append_newline?, wait_ms?, sensitive? }.",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+      inputSchema: withNodeParam({
+        job_id: z.string().describe("Running background job ID returned by shell_bg_start."),
+        input: z
+          .string()
+          .describe("Text or control sequence (e.g. '\u0003' for Ctrl+C) to send to the job."),
+        append_newline: z
+          .boolean()
+          .optional()
+          .describe("Append Enter (CR for PTY, LF for pipe) after input (default true)."),
+        wait_ms: z
+          .number()
+          .int()
+          .optional()
+          .describe("Milliseconds to wait for output after writing (default 1500, max 30000)."),
+        sensitive: z
+          .boolean()
+          .optional()
+          .describe("If true, redact input in audit logs (use for passwords or TOTP codes)."),
+      }),
+    },
+    (args) => executeTool("shell_bg_input", args),
   );
 
   server.registerTool(

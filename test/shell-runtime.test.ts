@@ -96,3 +96,72 @@ describe("session LRU eviction (cap 32 per node)", () => {
     expect(repl.reset({ session_id: "j-32" }).existed).toBe(true);
   });
 });
+
+describe("interactive background jobs (PTY & shell_bg_input)", () => {
+  it("supports multi-turn PTY interaction via node-pty", async () => {
+    const rt = new ShellRuntime();
+    try {
+      const started = await rt.startBackground({
+        command:
+          'printf "PROMPT1:"; read -r a; printf "GOT1:%s\nPROMPT2:" "$a"; read -r b; printf "GOT2:%s:%s\n" "$b" "$(tty)"',
+        pty: true,
+        login: false,
+      });
+      expect(started.pty).toBe(true);
+      expect(started.job_id).toBeTruthy();
+
+      await new Promise((r) => setTimeout(r, 150));
+      const r1 = await rt.sendBackgroundInput({
+        job_id: started.job_id,
+        input: "hello",
+        wait_ms: 1500,
+      });
+      expect(r1.pty).toBe(true);
+      expect(r1.running).toBe(true);
+      expect(r1.stdout).toContain("GOT1:hello");
+      expect(r1.stdout).toContain("PROMPT2:");
+
+      const r2 = await rt.sendBackgroundInput({
+        job_id: started.job_id,
+        input: "world",
+        wait_ms: 1500,
+      });
+      expect(r2.running).toBe(false);
+      expect(r2.exit_code).toBe(0);
+      expect(r2.stdout).toContain("GOT2:world:/dev/");
+    } finally {
+      rt.cleanupAll();
+    }
+  });
+
+  it("supports pipe stdin interaction when pty is false", async () => {
+    const rt = new ShellRuntime();
+    try {
+      const started = await rt.startBackground({
+        command: 'read -r line; echo "ECHO:$line"',
+        pty: false,
+        login: false,
+      });
+      expect(started.pty).toBe(false);
+      const res = await rt.sendBackgroundInput({
+        job_id: started.job_id,
+        input: "pipe-value",
+        wait_ms: 1500,
+      });
+      expect(res.running).toBe(false);
+      expect(res.exit_code).toBe(0);
+      expect(res.stdout).toContain("ECHO:pipe-value");
+    } finally {
+      rt.cleanupAll();
+    }
+  });
+
+  it("fails cleanly when pty is requested but node-pty is unavailable", async () => {
+    const rt = new ShellRuntime({
+      loadPty: async () => ({ mod: null, error: "mock missing node-pty" }),
+    });
+    await expect(
+      rt.startBackground({ command: "echo hi", pty: true, login: false }),
+    ).rejects.toThrow(/PTY mode unavailable.*mock missing node-pty/);
+  });
+});
