@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { checkWorkerPreflight } from "../../src/hub/enroll-core.ts";
 import { HubCore } from "./hub-do.mjs";
 
 export class HubDurableObject extends DurableObject {
@@ -26,6 +27,9 @@ export class HubDurableObject extends DurableObject {
 
 export default {
   async fetch(request, env) {
+    const early = checkWorkerPreflight(request, env);
+    if (early) return early;
+
     const id = env.HUB_DO.idFromName("main");
     const stub = env.HUB_DO.get(id);
     return stub.fetch(request);

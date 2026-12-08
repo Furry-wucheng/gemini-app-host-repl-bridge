@@ -1,9 +1,21 @@
 import { DatabaseSync } from "node:sqlite";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { AGENT_CLOSE_CODE_REVOKED, MAX_ENROLL_BODY_BYTES } from "../src/hub/enroll-core.js";
 // @ts-expect-error Worker ESM module has no TypeScript declarations
 import { HubCore } from "../worker/src/hub-do.mjs";
 // @ts-expect-error Worker ESM module has no TypeScript declarations
-import { sha256Base64Url } from "../worker/src/utils.mjs";
+import { sha256Base64Url, sha256Hex } from "../worker/src/utils.mjs";
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    ctx: unknown;
+    env: unknown;
+    constructor(ctx: unknown, env: unknown) {
+      this.ctx = ctx;
+      this.env = env;
+    }
+  },
+}));
 
 function createSqlAdapter() {
   const db = new DatabaseSync(":memory:");
@@ -524,5 +536,646 @@ describe("Cloudflare Worker Hub (HubCore)", () => {
       }),
     );
     expect(hub.getRecentAudit(1)[0]).toMatchObject({ node: "mac", ok: false });
+  });
+
+  it("supports auto-approve enrollment, hashed tokens, zero-disconnect WS, MCP dispatch, conflicts, and node cap", async () => {
+    const req = (pathname: string, init: RequestInit = {}) =>
+      new Request(`https://hub.example.workers.dev${pathname}`, init);
+
+    // Disabled enrollment -> 403
+    const disabledHub = new HubCore(createMockCtx(), { HOST_REPL_TOKEN: "admin" });
+    const disabledRes = await disabledHub.fetch(
+      req("/agent/register", {
+        method: "POST",
+        headers: { Authorization: "Bearer anything", "Content-Type": "application/json" },
+        body: JSON.stringify({ node_id: "linux" }),
+      }),
+    );
+    expect(disabledRes.status).toBe(403);
+    expect(disabledRes.headers.get("cache-control")).toBe("no-store");
+
+    const ctx = createMockCtx();
+    const hub = new HubCore(ctx, {
+      HOST_REPL_TOKEN: "admin-token",
+      ENROLL_TOKEN: "enroll-secret",
+      MAX_DYNAMIC_NODES: "2",
+      NODES_CONFIG: JSON.stringify({
+        default_node: "mac",
+        nodes: [{ id: "mac", type: "agent", token: "mac-secret", description: "Mac" }],
+      }),
+    });
+    ctx.setHub(hub);
+
+    // Connect existing static `mac` agent first
+    const macWsRes = await hub.fetch(
+      req("/agent/ws", {
+        headers: {
+          Upgrade: "websocket",
+          Authorization: "Bearer mac-secret",
+          "X-Node-Id": "mac",
+        },
+      }),
+    );
+    expect(macWsRes.status).toBe(101);
+    const macWs = macWsRes.webSocket as MockSocket;
+    expect(macWs.closed).toBe(false);
+
+    // Wrong ENROLL_TOKEN -> 401
+    const badTokRes = await hub.fetch(
+      req("/agent/register", {
+        method: "POST",
+        headers: { Authorization: "Bearer wrong", "Content-Type": "application/json" },
+        body: JSON.stringify({ node_id: "linux" }),
+      }),
+    );
+    expect(badTokRes.status).toBe(401);
+
+    // Invalid JSON -> 400
+    const badJsonRes = await hub.fetch(
+      req("/agent/register", {
+        method: "POST",
+        headers: { Authorization: "Bearer enroll-secret", "Content-Type": "application/json" },
+        body: "{not-json",
+      }),
+    );
+    expect(badJsonRes.status).toBe(400);
+
+    // Oversized body (streamed without explicit Content-Length) -> 413
+    const bigPayload = JSON.stringify({
+      node_id: "big",
+      description: "x".repeat(MAX_ENROLL_BODY_BYTES + 100),
+    });
+    const bigRes = await hub.fetch(
+      req("/agent/register", {
+        method: "POST",
+        headers: { Authorization: "Bearer enroll-secret", "Content-Type": "application/json" },
+        body: bigPayload,
+      }),
+    );
+    expect(bigRes.status).toBe(413);
+
+    // Register dynamic `linux` (auto-approved by default)
+    const regRes = await hub.fetch(
+      req("/agent/register", {
+        method: "POST",
+        headers: { Authorization: "Bearer enroll-secret", "Content-Type": "application/json" },
+        body: JSON.stringify({
+          node_id: "Linux",
+          description: "GPU box",
+          tags: ["linux", "gpu"],
+          info: { platform: "linux", arch: "x64", hostname: "gpu-01" },
+        }),
+      }),
+    );
+    expect(regRes.status).toBe(201);
+    expect(regRes.headers.get("cache-control")).toBe("no-store");
+    const reg = await regRes.json();
+    expect(reg.ok).toBe(true);
+    expect(reg.node_id).toBe("linux");
+    expect(reg.status).toBe("active");
+    expect(reg.node_token).toMatch(/^nt_/);
+
+    // Raw node_token MUST NOT be stored in SQLite or audit log
+    const dbRows = ctx.storage.sql
+      .exec("SELECT id, status, token_hash FROM registered_nodes WHERE id = ?", "linux")
+      .toArray() as { id: string; status: string; token_hash: string }[];
+    expect(dbRows).toHaveLength(1);
+    expect(dbRows[0].status).toBe("active");
+    expect(dbRows[0].token_hash).toBe(await sha256Hex(reg.node_token));
+    expect(dbRows[0].token_hash).not.toContain(reg.node_token);
+    const auditDump = JSON.stringify(hub.getRecentAudit(50));
+    expect(auditDump).not.toContain(reg.node_token);
+    expect(auditDump).not.toContain("enroll-secret");
+
+    // Existing `mac` agent stayed connected throughout enrollment
+    expect(macWs.closed).toBe(false);
+
+    // Connect newly enrolled `linux` agent immediately (without X-Node-Id, testing scan-all fallback)
+    const linuxWsRes = await hub.fetch(
+      req("/agent/ws", {
+        headers: { Upgrade: "websocket", Authorization: `Bearer ${reg.node_token}` },
+      }),
+    );
+    expect(linuxWsRes.status).toBe(101);
+    const linuxWs = linuxWsRes.webSocket as MockSocket;
+    expect(JSON.parse(linuxWs.messages.shift() || "{}")).toEqual({
+      type: "ready",
+      node_id: "linux",
+    });
+    expect(macWs.closed).toBe(false);
+
+    linuxWs.onMessage = (raw: string) => {
+      const msg = JSON.parse(raw);
+      if (msg.type === "call") {
+        linuxWs.send(
+          JSON.stringify({
+            type: "result",
+            req_id: msg.req_id,
+            ok: true,
+            mcpResult: {
+              isError: false,
+              content: [{ type: "text", text: `linux:${msg.args.command}` }],
+            },
+          }),
+        );
+      }
+    };
+
+    // MCP list_nodes & dispatch to dynamic node
+    const listRes = await hub.fetch(
+      req("/mcp", {
+        method: "POST",
+        headers: { Authorization: "Bearer admin-token", "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "list_nodes", arguments: {} },
+        }),
+      }),
+    );
+    const listPayload = JSON.parse((await listRes.json()).result.content[0].text);
+    expect(listPayload.total_nodes).toBe(2);
+    expect(listPayload.online_nodes).toBe(2);
+    expect(listPayload.pending_nodes).toBe(0);
+    expect(listPayload.nodes.find((n: { id: string }) => n.id === "mac")).toMatchObject({
+      source: "static",
+      status: "active",
+    });
+    expect(listPayload.nodes.find((n: { id: string }) => n.id === "linux")).toMatchObject({
+      source: "dynamic",
+      status: "active",
+      hostname: "gpu-01",
+    });
+
+    const execRes = await hub.fetch(
+      req("/mcp", {
+        method: "POST",
+        headers: { Authorization: "Bearer admin-token", "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "shell_exec", arguments: { node: "linux", command: "uname -a" } },
+        }),
+      }),
+    );
+    expect((await execRes.json()).result.content[0].text).toBe("linux:uname -a");
+
+    // 409 conflict on duplicate dynamic node and static node
+    const dupDyn = await hub.fetch(
+      req("/agent/register", {
+        method: "POST",
+        headers: { Authorization: "Bearer enroll-secret", "Content-Type": "application/json" },
+        body: JSON.stringify({ node_id: "linux" }),
+      }),
+    );
+    expect(dupDyn.status).toBe(409);
+
+    const dupStatic = await hub.fetch(
+      req("/agent/register", {
+        method: "POST",
+        headers: { Authorization: "Bearer enroll-secret", "Content-Type": "application/json" },
+        body: JSON.stringify({ node_id: "mac" }),
+      }),
+    );
+    expect(dupStatic.status).toBe(409);
+
+    // 2nd dynamic node succeeds; 3rd hits MAX_DYNAMIC_NODES=2 -> 429
+    const second = await hub.fetch(
+      req("/agent/register", {
+        method: "POST",
+        headers: { Authorization: "Bearer enroll-secret", "Content-Type": "application/json" },
+        body: JSON.stringify({ hostname: "Win Box 02" }),
+      }),
+    );
+    expect(second.status).toBe(201);
+    expect((await second.json()).node_id).toBe("win-box-02");
+
+    const third = await hub.fetch(
+      req("/agent/register", {
+        method: "POST",
+        headers: { Authorization: "Bearer enroll-secret", "Content-Type": "application/json" },
+        body: JSON.stringify({ node_id: "third" }),
+      }),
+    );
+    expect(third.status).toBe(429);
+  });
+
+  it("enforces manual approval flow when ENROLL_AUTO_APPROVE=0", async () => {
+    const req = (pathname: string, init: RequestInit = {}) =>
+      new Request(`https://hub.example.workers.dev${pathname}`, init);
+    const ctx = createMockCtx();
+    const hub = new HubCore(ctx, {
+      HOST_REPL_TOKEN: "admin-token",
+      ENROLL_TOKEN: "enroll-secret",
+      ENROLL_AUTO_APPROVE: "0",
+      NODE_ID: "mac",
+      NODE_TOKEN: "mac-secret",
+    });
+    ctx.setHub(hub);
+
+    const regRes = await hub.fetch(
+      req("/agent/register", {
+        method: "POST",
+        headers: { Authorization: "Bearer enroll-secret", "Content-Type": "application/json" },
+        body: JSON.stringify({ node_id: "edge-1", info: { hostname: "edge-host" } }),
+      }),
+    );
+    expect(regRes.status).toBe(201);
+    const reg = await regRes.json();
+    expect(reg.status).toBe("pending");
+
+    // Pending WS connect -> 403 (both with X-Node-Id and without)
+    const pendingWs = await hub.fetch(
+      req("/agent/ws", {
+        headers: {
+          Upgrade: "websocket",
+          Authorization: `Bearer ${reg.node_token}`,
+          "X-Node-Id": "edge-1",
+        },
+      }),
+    );
+    expect(pendingWs.status).toBe(403);
+    expect(await pendingWs.text()).toContain("pending approval");
+
+    // Excluded from MCP list_nodes & /health total_nodes; resolveNodeId throws
+    const listed = hub.listNodes();
+    expect(listed.total_nodes).toBe(1);
+    expect(listed.pending_nodes).toBe(1);
+    expect(listed.nodes.map((n: { id: string }) => n.id)).toEqual(["mac"]);
+    expect(() => hub.resolveNodeId("edge-1")).toThrow(/pending approval/);
+    expect(() => hub.resolveNodeId("missing")).toThrow(/Available nodes: mac$/);
+
+    const health = await (await hub.fetch(req("/health"))).json();
+    expect(health.hub.total_nodes).toBe(1);
+
+    // Included in /api/fleet and GET /api/nodes
+    const fleet = await (
+      await hub.fetch(req("/api/fleet", { headers: { Authorization: "Bearer admin-token" } }))
+    ).json();
+    expect(fleet.hub.total_nodes).toBe(1);
+    expect(fleet.hub.pending_nodes).toBe(1);
+    expect(fleet.hub.features).toEqual({
+      dynamic_nodes: true,
+      enroll_enabled: true,
+      enroll_auto_approve: false,
+    });
+    expect(fleet.nodes.map((n: { id: string }) => n.id)).toEqual(["mac", "edge-1"]);
+    expect(fleet.nodes[1]).toMatchObject({ source: "dynamic", status: "pending", online: false });
+
+    const apiNodesRes = await hub.fetch(
+      req("/api/nodes", { headers: { Authorization: "Bearer admin-token" } }),
+    );
+    expect(apiNodesRes.status).toBe(200);
+    expect(apiNodesRes.headers.get("cache-control")).toBe("no-store");
+    const apiNodes = await apiNodesRes.json();
+    expect(apiNodes.pending_nodes).toBe(1);
+    expect(apiNodes.dynamic_count).toBe(1);
+    expect(apiNodes.max_dynamic_nodes).toBe(50);
+    expect(apiNodes.nodes).toHaveLength(2);
+
+    // Pending node cannot be set as default -> 409
+    const badDefault = await hub.fetch(
+      req("/api/nodes/edge-1/default", {
+        method: "POST",
+        headers: { Authorization: "Bearer admin-token" },
+      }),
+    );
+    expect(badDefault.status).toBe(409);
+
+    // Approve -> 200 (and idempotent on second call)
+    const approveRes = await hub.fetch(
+      req("/api/nodes/edge-1/approve", {
+        method: "POST",
+        headers: { Authorization: "Bearer admin-token" },
+      }),
+    );
+    expect(approveRes.status).toBe(200);
+    expect(approveRes.headers.get("cache-control")).toBe("no-store");
+    expect(await approveRes.json()).toEqual({
+      ok: true,
+      node_id: "edge-1",
+      status: "active",
+      default_node: "mac",
+    });
+
+    const approveAgain = await hub.fetch(
+      req("/api/nodes/edge-1/approve", {
+        method: "POST",
+        headers: { Authorization: "Bearer admin-token" },
+      }),
+    );
+    expect(approveAgain.status).toBe(200);
+
+    // Now WS connects with 101
+    const okWs = await hub.fetch(
+      req("/agent/ws", {
+        headers: {
+          Upgrade: "websocket",
+          Authorization: `Bearer ${reg.node_token}`,
+          "X-Node-Id": "edge-1",
+        },
+      }),
+    );
+    expect(okWs.status).toBe(101);
+  });
+
+  it("rotates tokens, deletes nodes with 4003 close code, protects static nodes, and persists default across DO hibernation", async () => {
+    const req = (pathname: string, init: RequestInit = {}) =>
+      new Request(`https://hub.example.workers.dev${pathname}`, init);
+    const ctx = createMockCtx();
+    const env = {
+      HOST_REPL_TOKEN: "admin-token",
+      ENROLL_TOKEN: "enroll-secret",
+      NODE_ID: "mac",
+      NODE_TOKEN: "mac-secret",
+    };
+    const hub = new HubCore(ctx, env);
+    ctx.setHub(hub);
+    const adminHeaders = { Authorization: "Bearer admin-token" };
+
+    // Connect static `mac` so we verify it is never disconnected by dynamic ops
+    const macWs = (
+      await hub.fetch(
+        req("/agent/ws", {
+          headers: { Upgrade: "websocket", Authorization: "Bearer mac-secret", "X-Node-Id": "mac" },
+        }),
+      )
+    ).webSocket as MockSocket;
+
+    // Enroll & connect `box.1`
+    const reg = await (
+      await hub.fetch(
+        req("/agent/register", {
+          method: "POST",
+          headers: { Authorization: "Bearer enroll-secret", "Content-Type": "application/json" },
+          body: JSON.stringify({ node_id: "box.1", info: { hostname: "box-one" } }),
+        }),
+      )
+    ).json();
+    const boxWs1 = (
+      await hub.fetch(
+        req("/agent/ws", {
+          headers: {
+            Upgrade: "websocket",
+            Authorization: `Bearer ${reg.node_token}`,
+            "X-Node-Id": "box.1",
+          },
+        }),
+      )
+    ).webSocket as MockSocket;
+    let closeCode1 = 0;
+    boxWs1.onClose = (code) => {
+      closeCode1 = code;
+    };
+
+    // Set `box.1` as default and verify persistence across DO restart / hibernation
+    const setDefRes = await hub.fetch(
+      req("/api/nodes/box.1/default", { method: "POST", headers: adminHeaders }),
+    );
+    expect(setDefRes.status).toBe(200);
+    expect(await setDefRes.json()).toEqual({ ok: true, default_node: "box.1" });
+
+    const hibernatedHub = new HubCore(ctx, env);
+    ctx.setHub(hibernatedHub);
+    expect(hibernatedHub.listNodes().default_node).toBe("box.1");
+    expect(hibernatedHub.listNodes().nodes.map((n: { id: string }) => n.id)).toEqual([
+      "mac",
+      "box.1",
+    ]);
+
+    // Rotate token -> closes old WS with 4003, rejects old token, accepts new token
+    const rotRes = await hibernatedHub.fetch(
+      req("/api/nodes/box.1/rotate-token", { method: "POST", headers: adminHeaders }),
+    );
+    expect(rotRes.status).toBe(200);
+    expect(rotRes.headers.get("cache-control")).toBe("no-store");
+    const rot = await rotRes.json();
+    expect(rot.ok).toBe(true);
+    expect(rot.node_token).toMatch(/^nt_/);
+    expect(rot.node_token).not.toBe(reg.node_token);
+    expect(closeCode1).toBe(AGENT_CLOSE_CODE_REVOKED);
+    expect(macWs.closed).toBe(false);
+
+    const oldWsRes = await hibernatedHub.fetch(
+      req("/agent/ws", {
+        headers: {
+          Upgrade: "websocket",
+          Authorization: `Bearer ${reg.node_token}`,
+          "X-Node-Id": "box.1",
+        },
+      }),
+    );
+    expect(oldWsRes.status).toBe(401);
+
+    const newWsRes = await hibernatedHub.fetch(
+      req("/agent/ws", {
+        headers: {
+          Upgrade: "websocket",
+          Authorization: `Bearer ${rot.node_token}`,
+          "X-Node-Id": "box.1",
+        },
+      }),
+    );
+    expect(newWsRes.status).toBe(101);
+    const boxWs2 = newWsRes.webSocket as MockSocket;
+    let closeCode2 = 0;
+    boxWs2.onClose = (code) => {
+      closeCode2 = code;
+    };
+
+    // Static node approve/rotate/delete -> 400; unknown -> 404; malformed URI -> 400
+    expect(
+      (
+        await hibernatedHub.fetch(
+          req("/api/nodes/mac/approve", { method: "POST", headers: adminHeaders }),
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await hibernatedHub.fetch(
+          req("/api/nodes/mac/rotate-token", { method: "POST", headers: adminHeaders }),
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await hibernatedHub.fetch(
+          req("/api/nodes/mac", { method: "DELETE", headers: adminHeaders }),
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await hibernatedHub.fetch(
+          req("/api/nodes/nope", { method: "DELETE", headers: adminHeaders }),
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await hibernatedHub.fetch(
+          req("/api/nodes/%E0%A4%A", { method: "DELETE", headers: adminHeaders }),
+        )
+      ).status,
+    ).toBe(400);
+
+    // Delete `box.1` -> closes WS with 4003, wipes cache & persisted default, falls back to `mac`
+    const delRes = await hibernatedHub.fetch(
+      req("/api/nodes/box.1", { method: "DELETE", headers: adminHeaders }),
+    );
+    expect(delRes.status).toBe(200);
+    expect(delRes.headers.get("cache-control")).toBe("no-store");
+    expect(await delRes.json()).toEqual({
+      ok: true,
+      node_id: "box.1",
+      removed: true,
+      default_node: "mac",
+    });
+    expect(closeCode2).toBe(AGENT_CLOSE_CODE_REVOKED);
+    expect(macWs.closed).toBe(false);
+    expect(
+      ctx.storage.sql.exec("SELECT id FROM registered_nodes WHERE id = ?", "box.1").toArray(),
+    ).toHaveLength(0);
+    expect(
+      ctx.storage.sql
+        .exec("SELECT node_id FROM node_info_cache WHERE node_id = ?", "box.1")
+        .toArray(),
+    ).toHaveLength(0);
+    expect(
+      ctx.storage.sql.exec("SELECT value FROM hub_meta WHERE key = 'default_node'").toArray(),
+    ).toHaveLength(0);
+
+    // Rotated token never leaked to audit log
+    expect(JSON.stringify(hibernatedHub.getRecentAudit(50))).not.toContain(rot.node_token);
+  });
+
+  it("enforces auth and same-origin CSRF checks on cookie-authed /api/nodes mutations", async () => {
+    const req = (pathname: string, init: RequestInit = {}) =>
+      new Request(`https://hub.example.workers.dev${pathname}`, init);
+    const ctx = createMockCtx();
+    const hub = new HubCore(ctx, {
+      OAUTH_PASSWORD: "dash-password",
+      HOST_REPL_TOKEN: "admin-token",
+      ENROLL_TOKEN: "enroll-secret",
+      NODE_ID: "mac",
+      NODE_TOKEN: "mac-secret",
+    });
+
+    // Unauthenticated -> 401
+    expect((await hub.fetch(req("/api/nodes"))).status).toBe(401);
+    expect((await hub.fetch(req("/api/nodes/mac/default", { method: "POST" }))).status).toBe(401);
+
+    // Login to acquire session cookie
+    const loginRes = await hub.fetch(
+      req("/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ password: "dash-password" }),
+      }),
+    );
+    expect(loginRes.status).toBe(302);
+    const cookie = (loginRes.headers.get("set-cookie") || "").split(";")[0];
+    expect(cookie).toContain("host_repl_ui_session=");
+
+    // Cross-origin cookie mutation -> 403
+    const crossOrigin = await hub.fetch(
+      req("/api/nodes/mac/default", {
+        method: "POST",
+        headers: { Cookie: cookie, Origin: "https://evil.example" },
+      }),
+    );
+    expect(crossOrigin.status).toBe(403);
+    expect(await crossOrigin.json()).toEqual({
+      ok: false,
+      error: "Cross-origin request rejected.",
+    });
+
+    // Same-origin cookie mutation -> 200
+    const sameOrigin = await hub.fetch(
+      req("/api/nodes/mac/default", {
+        method: "POST",
+        headers: { Cookie: cookie, Origin: "https://hub.example.workers.dev" },
+      }),
+    );
+    expect(sameOrigin.status).toBe(200);
+
+    // Cookie mutation without Origin header -> 200
+    const noOrigin = await hub.fetch(
+      req("/api/nodes/mac/default", {
+        method: "POST",
+        headers: { Cookie: cookie },
+      }),
+    );
+    expect(noOrigin.status).toBe(200);
+
+    // Bearer-authed mutation (even with session cookie + cross-origin Origin) -> 200
+    const bearerCross = await hub.fetch(
+      req("/api/nodes/mac/default", {
+        method: "POST",
+        headers: {
+          Cookie: cookie,
+          Authorization: "Bearer admin-token",
+          Origin: "https://evil.example",
+        },
+      }),
+    );
+    expect(bearerCross.status).toBe(200);
+  });
+
+  it("blocks invalid preflight requests in worker entry before touching HUB_DO", async () => {
+    // @ts-expect-error Worker ESM entry has no TypeScript declarations
+    const { default: workerEntry } = await import("../worker/src/index.mjs");
+    const stubFetch = vi.fn(async () => new Response("forwarded", { status: 200 }));
+    const idFromName = vi.fn(() => "main-id");
+    const get = vi.fn(() => ({ fetch: stubFetch }));
+    const env = { ENROLL_TOKEN: "enroll-secret", HUB_DO: { idFromName, get } };
+    const base = "https://hub.example.workers.dev";
+
+    const optRes = await workerEntry.fetch(new Request(`${base}/mcp`, { method: "OPTIONS" }), env);
+    expect(optRes.status).toBe(204);
+
+    const badReg = await workerEntry.fetch(
+      new Request(`${base}/agent/register`, {
+        method: "POST",
+        headers: { Authorization: "Bearer bad" },
+        body: "{}",
+      }),
+      env,
+    );
+    expect(badReg.status).toBe(401);
+
+    const disabledReg = await workerEntry.fetch(
+      new Request(`${base}/agent/register`, { method: "POST", body: "{}" }),
+      { HUB_DO: { idFromName, get } },
+    );
+    expect(disabledReg.status).toBe(403);
+
+    const badWs = await workerEntry.fetch(new Request(`${base}/agent/ws`), env);
+    expect(badWs.status).toBe(426);
+
+    const unauthWs = await workerEntry.fetch(
+      new Request(`${base}/agent/ws`, { headers: { Upgrade: "websocket" } }),
+      env,
+    );
+    expect(unauthWs.status).toBe(401);
+
+    expect(idFromName).not.toHaveBeenCalled();
+    expect(stubFetch).not.toHaveBeenCalled();
+
+    // Valid enrollment passes through to the DO stub
+    const okReg = await workerEntry.fetch(
+      new Request(`${base}/agent/register`, {
+        method: "POST",
+        headers: { Authorization: "Bearer enroll-secret" },
+        body: '{"node_id":"ok"}',
+      }),
+      env,
+    );
+    expect(okReg.status).toBe(200);
+    expect(idFromName).toHaveBeenCalledWith("main");
+    expect(stubFetch).toHaveBeenCalledTimes(1);
   });
 });
