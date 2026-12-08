@@ -105,7 +105,7 @@ Run one central Hub with OAuth 2.1 and connect multiple machines (macOS, Windows
 
 1. Create a `nodes.json` (see `nodes.example.json`) defining `local_node` and remote `nodes` of type `agent`, `http`, or `ssh`.
 2. Start the Hub with `HOST_REPL_NODES_CONFIG=/path/to/nodes.json` (supports `SIGHUP` hot-reload and periodic SSH/HTTP health probes).
-   The dashboard draws each machine from its `tags`: `laptop`, `desktop`, `phone` or `server`. Without one it goes by the platform.
+   The dashboard draws each machine from its `tags`: `laptop`, `desktop`, `tablet`, `phone` or `server`. Without one it goes by the platform.
 3. Connect reverse-tunnel agents via `node dist/cli/agent.js --connect https://your-hub.example.com` (supports WebSocket `/agent/ws` with automatic SSE `/agent/stream` fallback; override with `--transport ws|sse|auto`).
 
 ## Serverless Hub (Cloudflare Workers) & Android Go Agent

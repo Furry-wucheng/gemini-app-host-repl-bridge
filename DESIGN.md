@@ -63,8 +63,8 @@ redefined there for the dark one.
 
 ## Overview
 
-**The desk.** The owner's machines stand on a desk against a pale blue wall: a laptop, a phone, a
-server, a monitor. Each screen shows the last commands run on that machine; a machine that cannot be
+**The desk.** The owner's machines stand on a desk against a pale blue wall: a laptop, a tablet,
+a phone, a server, a monitor. Each screen shows the last commands run on that machine; a machine that cannot be
 reached has its screen off. Below the desk, on the same white surface, is the record of what was run.
 
 The picture makes the page friendly and quick to recognise. It is never the only carrier of a fact:

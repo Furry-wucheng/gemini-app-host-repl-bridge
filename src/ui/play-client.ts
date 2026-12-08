@@ -58,7 +58,7 @@ export const PLAY_CLIENT = `
   /* How much wall there is behind it: the desk begins that far below its top. */
   function wallOf(dev) { return parseFloat(getComputedStyle(dev).gridTemplateRows); }
   function isDown(dev) { return dev.classList.contains("off"); }
-  var WEIGHT = { phone: 0.35, laptop: 1, monitor: 1.2, server: 1.8, cabinet: 2.2 };
+  var WEIGHT = { phone: 0.35, tablet: 0.65, laptop: 1, monitor: 1.2, server: 1.8, cabinet: 2.2 };
   function weightOf(dev) { return WEIGHT[Object.keys(WEIGHT).find(function (k) { return artOf(dev).classList.contains(k); })] || 1; }
 
   /* ---------- how things bounce ---------- */
