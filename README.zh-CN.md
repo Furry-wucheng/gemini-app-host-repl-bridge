@@ -46,7 +46,7 @@ npm run lint      # Biome 代码检查与格式校验
 
 - `shell_exec`：在宿主机执行 Shell 命令，支持 `cwd`、`env`、`timeout_ms` 与有状态 `session_id`。
 - `shell_session_reset`：重置 Shell 会话（`*` 清空全部）。
-- `shell_bg_start` / `shell_bg_status` / `shell_bg_kill`：管理后台 Shell 进程，支持 `notify_on_exit` 退出邮件唤醒回调（`[REPL-DONE:<job_id>]`），同时覆盖本机与远端节点。
+- `shell_bg_start` / `shell_bg_status` / `shell_bg_input` / `shell_bg_kill`：管理后台 Shell 进程，支持可选 `node-pty` 伪终端（`pty: true`）、多轮交互输入（`shell_bg_input`）以及 `notify_on_exit` 退出邮件唤醒回调（`[REPL-DONE:<job_id>]`），同时覆盖本机与远端节点。
 - `js_eval`：持久化 Node.js `vm.Context` REPL，支持 `require`、动态 `import()`、`fetch`、控制台输出捕获与顶层 `await`（最近结果保存在 `$_`）。
 - `js_reset`：重置 JS REPL 会话（`*` 清空全部）。
 - `read_image`：从任意节点（Node.js、Go/Android Agent、SSH）读取图片并以原生 MCP 图片块返回。

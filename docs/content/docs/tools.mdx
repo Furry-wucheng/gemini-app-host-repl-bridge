@@ -26,11 +26,24 @@ Host REPL Bridge exposes 8 core MCP tools. Hub mode adds `list_nodes` and `read_
 
 `shell_session_reset` clears the saved `cwd` and `env` for a shell session. You pass `session_id: "*"` to clear all shell sessions.
 
-### `shell_bg_start`, `shell_bg_status`, `shell_bg_kill`
+### `shell_bg_start`, `shell_bg_status`, `shell_bg_input`, `shell_bg_kill`
 
-- `shell_bg_start` starts a background command and returns its `job_id` and `pid`.
+- `shell_bg_start` starts a background command and returns its `job_id` and `pid`. You pass `pty: true` to allocate a pseudo-terminal via `node-pty` for interactive prompts such as `sudo`, `ssh`, or TOTP verification. If `node-pty` fails to load, `shell_bg_start` throws an error immediately.
 - `shell_bg_status` returns the status, recent output, and optional `wake` delivery status of one `job_id`, or lists all jobs when you omit `job_id`.
+- `shell_bg_input` writes text, passwords, TOTP codes, or control sequences to a running background job and returns the incremental output produced during `wait_ms`.
 - `shell_bg_kill` sends `SIGTERM`, `SIGKILL`, `SIGINT`, or `SIGHUP` to a background job.
+
+#### Interactive PTY Mode (`pty` & `shell_bg_input`)
+
+You start an interactive job with `shell_bg_start(..., pty: true)`, and you send follow-up responses with `shell_bg_input`:
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `job_id` | `string` (required) | `shell_bg_input` targets this running background job ID. |
+| `input` | `string` (required) | `shell_bg_input` writes this text or control sequence (such as `\u0003` for Ctrl+C) to the job. |
+| `append_newline` | `boolean` | `shell_bg_input` appends Enter (`\r` for PTY, `\n` for pipe) after `input` (default `true`). |
+| `wait_ms` | `number` | `shell_bg_input` waits up to this many milliseconds for new output after writing (default `1500`, max `30000`). |
+| `sensitive` | `boolean` | `shell_bg_input` replaces `input` with `[REDACTED]` in audit logs when you set `sensitive: true`. |
 
 #### Wake-on-Exit Email Callback (`notify_on_exit`)
 
