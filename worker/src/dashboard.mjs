@@ -10,18 +10,43 @@ import {
 
 const SESSION_COOKIE = "host_repl_ui_session";
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const NO_STORE = { "Cache-Control": "no-store" };
+
+function adminJson(result) {
+  if (!result.ok) {
+    const { status = 400, ...body } = result;
+    return jsonResponse(body, status, NO_STORE);
+  }
+  return jsonResponse(result, 200, NO_STORE);
+}
+
+function isSameOrigin(originHeader, expectedOrigin) {
+  try {
+    return new URL(originHeader).origin === expectedOrigin;
+  } catch {
+    return false;
+  }
+}
 
 function prefsOf(request) {
   return pickPrefs(request.headers.get("accept-language"), request.headers.get("cookie"));
 }
 
 export class WorkerDashboardUI {
-  constructor({ sql, env, isBearerAuthorized, getFleetData, externalIdp = null }) {
+  constructor({
+    sql,
+    env,
+    isBearerAuthorized,
+    getFleetData,
+    externalIdp = null,
+    nodeAdmin = null,
+  }) {
     this.sql = sql;
     this.env = env;
     this.isBearerAuthorized = isBearerAuthorized;
     this.getFleetData = getFleetData;
     this.externalIdp = externalIdp;
+    this.nodeAdmin = nodeAdmin;
     this.oauthEnabled = env.OAUTH_ENABLED !== "0";
     this.password = env.OAUTH_PASSWORD
       ? String(env.OAUTH_PASSWORD)
@@ -96,6 +121,56 @@ export class WorkerDashboardUI {
       }),
       status
     );
+  }
+
+  async _authorizeAdminApi(request, url, { mutating = false } = {}) {
+    const bearerAuthed = await this.isBearerAuthorized(request);
+    const cookieAuthed = bearerAuthed ? false : await this._isCookieAuthed(request);
+    if (!bearerAuthed && !cookieAuthed) {
+      return jsonResponse({ ok: false, error: "Unauthorized" }, 401, NO_STORE);
+    }
+    if (mutating && cookieAuthed && !bearerAuthed) {
+      const origin = request.headers.get("origin");
+      if (origin && !isSameOrigin(origin, url.origin)) {
+        return jsonResponse({ ok: false, error: "Cross-origin request rejected." }, 403, NO_STORE);
+      }
+    }
+    return null;
+  }
+
+  async _handleNodeAdmin(request, url) {
+    if (!this.nodeAdmin) return null;
+    const { pathname } = url;
+
+    if (pathname === "/api/nodes" && request.method === "GET") {
+      const denied = await this._authorizeAdminApi(request, url);
+      if (denied) return denied;
+      return jsonResponse(this.nodeAdmin.list(), 200, NO_STORE);
+    }
+
+    const match = pathname.match(/^\/api\/nodes\/([^/]+)(?:\/(approve|rotate-token|default))?$/);
+    if (!match) return null;
+
+    const [, rawId, action] = match;
+    const isDelete = !action && request.method === "DELETE";
+    const isPostAction = Boolean(action) && request.method === "POST";
+    if (!isDelete && !isPostAction) return null;
+
+    const denied = await this._authorizeAdminApi(request, url, { mutating: true });
+    if (denied) return denied;
+
+    let nodeId;
+    try {
+      nodeId = decodeURIComponent(rawId);
+    } catch {
+      return jsonResponse({ ok: false, error: "Invalid node id encoding." }, 400, NO_STORE);
+    }
+
+    if (isDelete) return adminJson(this.nodeAdmin.remove(nodeId));
+    if (action === "approve") return adminJson(this.nodeAdmin.approve(nodeId));
+    if (action === "rotate-token") return adminJson(await this.nodeAdmin.rotateToken(nodeId));
+    if (action === "default") return adminJson(this.nodeAdmin.setDefault(nodeId));
+    return null;
   }
 
   async handleRequest(request, url) {
@@ -194,6 +269,11 @@ export class WorkerDashboardUI {
         return jsonResponse({ ok: false, error: "Unauthorized" }, 401);
       }
       return jsonResponse(this.getFleetData(url.searchParams.get("node")));
+    }
+
+    if (pathname === "/api/nodes" || pathname.startsWith("/api/nodes/")) {
+      const adminResp = await this._handleNodeAdmin(request, url);
+      if (adminResp) return adminResp;
     }
 
     if (pathname === "/" && request.method === "GET") {

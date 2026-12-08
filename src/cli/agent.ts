@@ -1,7 +1,16 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import {
+  AGENT_CLOSE_CODE_REVOKED,
+  DEFAULT_AGENT_CAPABILITIES,
+  type EnrollRequestPayload,
+  type NodeStatus,
+  normalizeNodeId,
+} from "../hub/enroll-core.js";
 import { AuditLogger } from "../infra/audit.js";
 import { loadConfig } from "../infra/config.js";
 import { createLocalToolExecutor } from "../mcp/server.js";
@@ -42,6 +51,392 @@ export function toHttpBaseUrl(baseUrl: string): string {
 
 export type AgentTransportMode = "auto" | "ws" | "sse";
 
+// ---------------------------------------------------------------------------
+// Credential store (zero-config enrollment persistence)
+// ---------------------------------------------------------------------------
+
+export const AGENT_CREDENTIALS_FILE_NAME = "agent-credentials.json";
+const CREDENTIALS_FILE_VERSION = 1;
+const ENROLL_TIMEOUT_MS = 30_000;
+
+export interface StoredAgentCredential {
+  /** Normalized httpBaseUrl (no trailing slash, no /mcp, no /agent/ws). */
+  hubUrl: string;
+  nodeId: string;
+  nodeToken: string;
+  status: NodeStatus;
+  /** ISO timestamp. */
+  registeredAt: string;
+}
+
+interface AgentCredentialsFile {
+  version: number;
+  entries: StoredAgentCredential[];
+}
+
+export function defaultAgentCredentialsPath(stateDir: string): string {
+  return path.join(stateDir, AGENT_CREDENTIALS_FILE_NAME);
+}
+
+/**
+ * Normalize a hub URL (http/https/ws/wss, optionally with `/mcp` or `/agent/ws`) into the
+ * canonical HTTP base URL used as the credential-store key.
+ */
+export function normalizeHubKey(rawUrl: string): string {
+  let s = String(rawUrl ?? "")
+    .trim()
+    .replace(/\/+$/, "")
+    .replace(/\/mcp$/i, "");
+  s = toHttpBaseUrl(s).replace(/\/+$/, "");
+  try {
+    const u = new URL(s);
+    if (u.protocol === "http:" || u.protocol === "https:") {
+      // Lowercases scheme/host and drops default ports; keep path without trailing slash.
+      return `${u.origin}${u.pathname.replace(/\/+$/, "")}`;
+    }
+  } catch {
+    // fall through to the string-normalized form
+  }
+  return s;
+}
+
+function normalizeStatus(raw: unknown): NodeStatus {
+  return raw === "pending" ? "pending" : "active";
+}
+
+function isNonEmptyString(v: unknown): v is string {
+  return typeof v === "string" && v.trim().length > 0;
+}
+
+function readCredentialEntries(filePath: string): StoredAgentCredential[] {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(filePath, "utf8");
+  } catch {
+    return [];
+  }
+  if (!raw.trim()) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  const entries =
+    parsed && typeof parsed === "object" && Array.isArray((parsed as AgentCredentialsFile).entries)
+      ? (parsed as AgentCredentialsFile).entries
+      : [];
+  const out: StoredAgentCredential[] = [];
+  for (const e of entries as unknown[]) {
+    if (!e || typeof e !== "object") continue;
+    const rec = e as Record<string, unknown>;
+    if (!isNonEmptyString(rec.hubUrl) || !isNonEmptyString(rec.nodeId)) continue;
+    if (!isNonEmptyString(rec.nodeToken)) continue;
+    out.push({
+      hubUrl: rec.hubUrl,
+      nodeId: rec.nodeId,
+      nodeToken: rec.nodeToken,
+      status: normalizeStatus(rec.status),
+      registeredAt: typeof rec.registeredAt === "string" ? rec.registeredAt : "",
+    });
+  }
+  return out;
+}
+
+/**
+ * Load the stored credential for `hubUrl` (and `preferredNodeId`, when given).
+ * Returns `null` when the file is missing, empty, corrupt, or has no matching entry.
+ * When several nodes are stored for the same hub and no node ID is preferred, the most
+ * recently registered one wins.
+ */
+export function loadAgentCredential(
+  filePath: string,
+  hubUrl: string,
+  preferredNodeId?: string,
+): StoredAgentCredential | null {
+  const key = normalizeHubKey(hubUrl);
+  const wantedId = preferredNodeId?.trim().toLowerCase() || "";
+  const matches = readCredentialEntries(filePath).filter(
+    (e) =>
+      normalizeHubKey(e.hubUrl) === key &&
+      (!wantedId || e.nodeId.trim().toLowerCase() === wantedId),
+  );
+  if (matches.length === 0) return null;
+  let best = matches[0] as StoredAgentCredential;
+  for (const m of matches) {
+    if ((Date.parse(m.registeredAt) || 0) > (Date.parse(best.registeredAt) || 0)) best = m;
+  }
+  return { ...best };
+}
+
+/**
+ * Upsert `cred` (keyed by normalized hub URL + node ID) into the credentials file, preserving
+ * all other entries. Written atomically (temp file + rename) with mode `0600`.
+ */
+export function saveAgentCredential(filePath: string, cred: StoredAgentCredential): void {
+  const dir = path.dirname(filePath);
+  const created = fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (created && process.platform !== "win32") {
+    try {
+      fs.chmodSync(dir, 0o700);
+    } catch {
+      // best effort
+    }
+  }
+
+  const key = normalizeHubKey(cred.hubUrl);
+  const entry: StoredAgentCredential = {
+    hubUrl: key,
+    nodeId: cred.nodeId.trim().toLowerCase(),
+    nodeToken: cred.nodeToken,
+    status: normalizeStatus(cred.status),
+    registeredAt: cred.registeredAt || new Date().toISOString(),
+  };
+  const entries = readCredentialEntries(filePath);
+  const idx = entries.findIndex(
+    (e) => normalizeHubKey(e.hubUrl) === key && e.nodeId.trim().toLowerCase() === entry.nodeId,
+  );
+  if (idx >= 0) entries[idx] = entry;
+  else entries.push(entry);
+
+  const data: AgentCredentialsFile = { version: CREDENTIALS_FILE_VERSION, entries };
+  const tmpPath = path.join(
+    dir,
+    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`,
+  );
+  try {
+    fs.writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+    if (process.platform !== "win32") fs.chmodSync(tmpPath, 0o600);
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
+}
+
+/**
+ * Flip a stored `pending` credential to `active` (e.g. once the hub accepts the connection).
+ * Returns `true` when the file was updated.
+ */
+export function markAgentCredentialActive(
+  filePath: string,
+  hubUrl: string,
+  nodeId: string,
+): boolean {
+  const existing = loadAgentCredential(filePath, hubUrl, nodeId);
+  if (!existing || existing.status === "active") return false;
+  saveAgentCredential(filePath, { ...existing, status: "active" });
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Credential resolution / auto-enrollment
+// ---------------------------------------------------------------------------
+
+export type AgentCredentialSource = "explicit" | "stored" | "enrolled";
+
+export interface ResolveAgentCredentialsOptions {
+  hubUrl: string;
+  nodeToken?: string;
+  enrollToken?: string;
+  nodeId?: string;
+  credentialsPath?: string;
+  description?: string;
+  tags?: string[];
+  defaultShell?: string;
+  hostname?: string;
+  info?: Record<string, unknown>;
+  fetchImpl?: typeof fetch;
+}
+
+export interface ResolvedAgentCredentials {
+  /** May be `undefined` only for `source: "explicit"` without an explicit node ID. */
+  nodeId: string | undefined;
+  nodeToken: string;
+  status: NodeStatus;
+  enrolled: boolean;
+  source: AgentCredentialSource;
+}
+
+function safeUsername(): string | null {
+  try {
+    return os.userInfo().username;
+  } catch {
+    return null;
+  }
+}
+
+export function buildAgentInfo(
+  defaultShell?: string | null,
+  hostname: string = os.hostname(),
+): Record<string, unknown> {
+  return {
+    platform: process.platform,
+    arch: process.arch,
+    hostname,
+    user: safeUsername(),
+    home: os.homedir(),
+    node_version: process.version,
+    default_shell: defaultShell || null,
+    capabilities: [...DEFAULT_AGENT_CAPABILITIES],
+  };
+}
+
+function describeEnrollFailure(status: number, serverError: string, nodeId: string): string {
+  const detail = serverError ? ` Server said: ${serverError}` : "";
+  switch (status) {
+    case 401:
+      return `Enrollment rejected (HTTP 401): invalid enrollment token. Check that --enroll / HOST_REPL_ENROLL_TOKEN matches the hub's ENROLL_TOKEN.${detail}`;
+    case 403:
+      return `Enrollment rejected (HTTP 403): dynamic host enrollment is disabled on this hub (ENROLL_TOKEN is not configured). Enable it on the hub or use a static HOST_REPL_NODE_TOKEN.${detail}`;
+    case 409:
+      return `Enrollment conflict (HTTP 409): node_id '${nodeId || "(hostname)"}' is already registered on this hub. Pick a unique name with --node-id <unique-name>, remove the old node from the Hub dashboard, or pass HOST_REPL_NODE_TOKEN for the existing node.${detail}`;
+    case 429:
+      return `Enrollment rejected (HTTP 429): the hub reached its dynamic node limit (MAX_DYNAMIC_NODES). Remove unused nodes from the Hub dashboard or raise the limit.${detail}`;
+    default:
+      return `Enrollment failed (HTTP ${status}): ${serverError || "unexpected response from hub"}`;
+  }
+}
+
+/**
+ * Resolve the node credential to connect with, auto-enrolling via `POST /agent/register` when needed.
+ *
+ * Precedence: explicit `nodeToken` → stored credential → `enrollToken` enrollment → error.
+ */
+export async function resolveOrEnrollAgentCredentials(
+  opts: ResolveAgentCredentialsOptions,
+): Promise<ResolvedAgentCredentials> {
+  const explicitToken = opts.nodeToken?.trim() || "";
+  if (explicitToken) {
+    return {
+      nodeId: opts.nodeId,
+      nodeToken: explicitToken,
+      status: "active",
+      enrolled: false,
+      source: "explicit",
+    };
+  }
+
+  if (!opts.hubUrl?.trim()) {
+    throw new Error("Hub URL is required (--connect <url> or HOST_REPL_HUB_URL).");
+  }
+  const httpBaseUrl = normalizeHubKey(opts.hubUrl);
+  const explicitNodeId = opts.nodeId?.trim().toLowerCase() || "";
+
+  if (opts.credentialsPath) {
+    const stored = loadAgentCredential(opts.credentialsPath, httpBaseUrl, explicitNodeId);
+    if (stored) {
+      return {
+        nodeId: stored.nodeId,
+        nodeToken: stored.nodeToken,
+        status: stored.status,
+        enrolled: false,
+        source: "stored",
+      };
+    }
+  }
+
+  const enrollToken = opts.enrollToken?.trim() || "";
+  if (!enrollToken) {
+    throw new Error(
+      "Node token is required (HOST_REPL_NODE_TOKEN), or provide --enroll / HOST_REPL_ENROLL_TOKEN to auto-register.",
+    );
+  }
+
+  const hostname = opts.hostname ?? os.hostname();
+  const requestedNodeId = explicitNodeId || normalizeNodeId(hostname);
+  const cleanedTags = opts.tags?.map((t) => t.trim()).filter((t) => t.length > 0);
+  const info = { ...buildAgentInfo(opts.defaultShell, hostname), ...(opts.info ?? {}) };
+  const payload: EnrollRequestPayload = {
+    ...(requestedNodeId ? { node_id: requestedNodeId } : {}),
+    hostname,
+    ...(opts.description?.trim() ? { description: opts.description.trim() } : {}),
+    ...(cleanedTags && cleanedTags.length > 0 ? { tags: cleanedTags } : {}),
+    capabilities: [...DEFAULT_AGENT_CAPABILITIES],
+    info,
+  };
+
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const registerUrl = `${httpBaseUrl}/agent/register`;
+  let res: Response;
+  try {
+    res = await fetchImpl(registerUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${enrollToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(ENROLL_TIMEOUT_MS),
+    });
+  } catch (err) {
+    throw new Error(
+      `Enrollment request to ${registerUrl} failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  const text = await res.text().catch(() => "");
+  let body: Record<string, unknown> | null = null;
+  try {
+    const parsed = text ? (JSON.parse(text) as unknown) : null;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      body = parsed as Record<string, unknown>;
+    }
+  } catch {
+    body = null;
+  }
+
+  if (res.status !== 200 && res.status !== 201) {
+    const serverError =
+      typeof body?.error === "string"
+        ? body.error
+        : text.trim().slice(0, 300) || res.statusText || "";
+    throw new Error(describeEnrollFailure(res.status, serverError, requestedNodeId));
+  }
+
+  if (
+    !body ||
+    body.ok === false ||
+    !isNonEmptyString(body.node_id) ||
+    !isNonEmptyString(body.node_token)
+  ) {
+    const serverError = typeof body?.error === "string" ? ` (${body.error})` : "";
+    throw new Error(
+      `Enrollment failed: malformed response from ${registerUrl} (HTTP ${res.status})${serverError}; expected JSON with non-empty 'node_id' and 'node_token'.`,
+    );
+  }
+
+  const nodeId = body.node_id.trim();
+  const nodeToken = body.node_token.trim();
+  const status = normalizeStatus(body.status);
+
+  if (opts.credentialsPath) {
+    saveAgentCredential(opts.credentialsPath, {
+      hubUrl: httpBaseUrl,
+      nodeId,
+      nodeToken,
+      status,
+      registeredAt: new Date().toISOString(),
+    });
+  }
+
+  return { nodeId, nodeToken, status, enrolled: true, source: "enrolled" };
+}
+
+// ---------------------------------------------------------------------------
+// Agent client
+// ---------------------------------------------------------------------------
+
+export const PENDING_RETRY_MS = 5_000;
+export const REVOKED_RETRY_MS = 15_000;
+const DEFAULT_MAX_BACKOFF_MS = 15_000;
+const SLOW_MAX_BACKOFF_MS = 30_000;
+
 export interface AgentClientOptions {
   hubUrl: string;
   nodeToken: string;
@@ -53,6 +448,17 @@ export interface AgentClientOptions {
   transport?: AgentTransportMode | string;
   signal?: AbortSignal;
   onReady?: (nodeId: string) => void;
+  /**
+   * Credential status known before connecting. When `"pending"`, the agent waits for dashboard
+   * approval with gentle backoff (no SSE fallback, no re-registration).
+   */
+  initialStatus?: NodeStatus;
+  /** Fired once, on the first `ready` from the hub (i.e. the node is accepted/active). */
+  onStatusActive?: (nodeId: string) => void;
+  /** Initial retry delay while awaiting approval (default 5_000 ms, capped at 30_000 ms). */
+  pendingRetryMs?: number;
+  /** Retry delay after a revoked/rotated close (4003) (default 15_000 ms, capped at 30_000 ms). */
+  revokedRetryMs?: number;
 }
 
 interface NodeWebSocket extends WebSocket {
@@ -69,6 +475,18 @@ interface WsOutcome {
   code?: number;
   reason?: string;
   error?: unknown;
+}
+
+function extractWsErrorStatus(err: unknown): number | null {
+  if (!err || typeof err !== "object") return null;
+  const rec = err as { status?: unknown; statusCode?: unknown; message?: unknown };
+  if (typeof rec.status === "number") return rec.status;
+  if (typeof rec.statusCode === "number") return rec.statusCode;
+  if (typeof rec.message === "string") {
+    const match = rec.message.match(/\b(?:HTTP|status(?:\s+code)?)\s*:?\s*(401|403|404)\b/i);
+    if (match?.[1]) return Number(match[1]);
+  }
+  return null;
 }
 
 export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
@@ -98,12 +516,21 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
   let stopped = Boolean(opts.signal?.aborted);
   let activeAbort: AbortController | null = null;
   let activeWs: NodeWebSocket | null = null;
-  let backoffMs = 1000;
+  const pendingRetryMs = Math.max(1, opts.pendingRetryMs ?? PENDING_RETRY_MS);
+  const revokedRetryMs = Math.max(1, opts.revokedRetryMs ?? REVOKED_RETRY_MS);
+  const slowMaxBackoffMs = Math.max(SLOW_MAX_BACKOFF_MS, pendingRetryMs, revokedRetryMs);
+  let awaitingApproval = opts.initialStatus === "pending";
+  let revoked = false;
+  let activeNotified = false;
+  let backoffMs = awaitingApproval ? pendingRetryMs : 1000;
   let preferSseFallback = false;
+  const nodeLabel = opts.nodeId ? `'${opts.nodeId}'` : "(unnamed)";
+  let wakeSleep: (() => void) | null = null;
 
   opts.signal?.addEventListener("abort", () => {
     stopped = true;
     activeAbort?.abort();
+    wakeSleep?.();
     if (activeWs) {
       try {
         activeWs.close(1000, "Agent shutting down");
@@ -113,17 +540,45 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
     }
   });
 
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => {
+      if (stopped) {
+        resolve();
+        return;
+      }
+      const timer = setTimeout(() => {
+        wakeSleep = null;
+        resolve();
+      }, ms);
+      wakeSleep = () => {
+        clearTimeout(timer);
+        wakeSleep = null;
+        resolve();
+      };
+    });
+
+  const handleReady = (nodeId: string) => {
+    opts.onReady?.(nodeId);
+    revoked = false;
+    if (awaitingApproval) {
+      awaitingApproval = false;
+      backoffMs = 1000;
+      console.log(`[host-repl-agent] node '${nodeId}' approved by hub; now active`);
+    }
+    if (!activeNotified) {
+      activeNotified = true;
+      try {
+        opts.onStatusActive?.(nodeId);
+      } catch (err) {
+        console.error(
+          `[host-repl-agent] onStatusActive handler failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+  };
+
   const buildHeaders = (extra: Record<string, string> = {}): Record<string, string> => {
-    const info = {
-      platform: process.platform,
-      arch: process.arch,
-      hostname: os.hostname(),
-      user: os.userInfo().username,
-      home: os.homedir(),
-      node_version: process.version,
-      default_shell: opts.defaultShell || null,
-      capabilities: ["shell_exec", "shell_bg", "js_eval", "read_image", "host_status"],
-    };
+    const info = buildAgentInfo(opts.defaultShell);
     const headers: Record<string, string> = {
       Authorization: `Bearer ${opts.nodeToken}`,
       "X-Node-Info": Buffer.from(JSON.stringify(info), "utf8").toString("base64"),
@@ -242,6 +697,7 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
 
       ws.addEventListener("open", () => {
         opened = true;
+        revoked = false;
         backoffMs = 1000;
         resetIdleTimer();
         pingTimer = setInterval(() => {
@@ -274,7 +730,7 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
         }
 
         if (msg.type === "ready" && msg.node_id) {
-          opts.onReady?.(msg.node_id);
+          handleReady(msg.node_id);
           console.log(`[host-repl-agent] connected via WebSocket as node '${msg.node_id}'`);
         } else if (msg.type === "call" && msg.req_id && msg.tool) {
           const result = await executeToolCall({
@@ -328,6 +784,9 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
       throw new Error("Empty response stream from hub");
     }
 
+    if (mode === "auto") {
+      preferSseFallback = true;
+    }
     backoffMs = 1000;
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -363,7 +822,7 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
           if (!parsed) continue;
           if (parsed.event === "ready") {
             const info = JSON.parse(parsed.data) as { node_id: string };
-            opts.onReady?.(info.node_id);
+            handleReady(info.node_id);
             console.log(`[host-repl-agent] connected as node '${info.node_id}'`);
           } else if (parsed.event === "call") {
             const callMsg = JSON.parse(parsed.data) as {
@@ -380,23 +839,53 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
     }
   };
 
+  const fmtSeconds = (ms: number) => `${Math.round(ms / 100) / 10}s`;
+
   while (!stopped) {
     try {
       const tryWs = mode === "ws" || (mode === "auto" && !preferSseFallback);
       if (tryWs) {
         const wsOutcome = await connectWebSocketOnce();
         if (stopped) break;
-        if (!wsOutcome.opened && mode === "auto") {
-          try {
-            preferSseFallback = true;
-            await connectSseOnce();
-          } catch (sseErr) {
-            const msg = sseErr instanceof Error ? sseErr.message : String(sseErr);
-            if (/HTTP 404\b/.test(msg)) {
-              preferSseFallback = false;
-            }
-            throw sseErr;
-          }
+        const wsStatus = !wsOutcome.opened ? extractWsErrorStatus(wsOutcome.error) : null;
+        if (wsOutcome.code === AGENT_CLOSE_CODE_REVOKED) {
+          // The hub revoked or rotated this node's token (or deleted the node). Back off hard.
+          backoffMs = revoked
+            ? Math.min(slowMaxBackoffMs, Math.max(backoffMs, revokedRetryMs))
+            : revokedRetryMs;
+          revoked = true;
+          preferSseFallback = false;
+          console.warn(
+            `[host-repl-agent] hub closed the connection for node ${nodeLabel}: the node token was revoked or rotated (close code ${AGENT_CLOSE_CODE_REVOKED}). ` +
+              "If the token was rotated, update HOST_REPL_NODE_TOKEN (or the saved entry in the credentials file, HOST_REPL_CREDENTIALS_PATH). " +
+              "If the node was deleted, remove the saved credential and restart with --enroll <token> to re-register. " +
+              `Retrying in ${fmtSeconds(backoffMs)}...`,
+          );
+        } else if (!wsOutcome.opened && (awaitingApproval || wsStatus === 403)) {
+          // Node's global WebSocket does not expose the handshake HTTP status (403 pending looks
+          // like a generic failure), so also rely on known initialStatus instead of falling back
+          // to SSE (CF Hubs have no /agent/stream) or latching preferSseFallback.
+          backoffMs = awaitingApproval
+            ? Math.min(slowMaxBackoffMs, Math.max(backoffMs, pendingRetryMs))
+            : pendingRetryMs;
+          awaitingApproval = true;
+          preferSseFallback = false;
+          console.warn(
+            `[host-repl-agent] node ${nodeLabel} is pending approval on the hub; approve it in the Hub dashboard. Retrying in ${fmtSeconds(backoffMs)}...`,
+          );
+        } else if (!wsOutcome.opened && (revoked || wsStatus === 401)) {
+          backoffMs = revoked
+            ? Math.min(slowMaxBackoffMs, Math.max(backoffMs, revokedRetryMs))
+            : revokedRetryMs;
+          revoked = true;
+          preferSseFallback = false;
+          console.warn(
+            `[host-repl-agent] node ${nodeLabel} was rejected by the hub (HTTP 401 / token revoked or rotated). Retrying in ${fmtSeconds(backoffMs)}...`,
+          );
+        } else if (!wsOutcome.opened && mode === "auto") {
+          // Only latch preferSseFallback once connectSseOnce() actually receives an OK stream so
+          // 404/401/403 or transient network errors never lock out future WebSocket reconnects.
+          await connectSseOnce();
         } else if (!wsOutcome.opened && wsOutcome.error) {
           throw wsOutcome.error;
         }
@@ -411,9 +900,18 @@ export async function runAgentClient(opts: AgentClientOptions): Promise<void> {
     }
 
     if (stopped) break;
-    await new Promise((r) => setTimeout(r, backoffMs));
-    backoffMs = Math.min(15_000, backoffMs * 2);
+    await sleep(backoffMs);
+    const maxBackoff = awaitingApproval || revoked ? slowMaxBackoffMs : DEFAULT_MAX_BACKOFF_MS;
+    backoffMs = Math.min(maxBackoff, backoffMs * 2);
   }
+}
+
+function parseTags(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(",")
+    .map((t) => t.trim())
+    .filter((t) => t.length > 0);
 }
 
 async function main(): Promise<void> {
@@ -421,22 +919,85 @@ async function main(): Promise<void> {
   let hubUrl = process.env.HOST_REPL_HUB_URL || "";
   let nodeId = process.env.HOST_REPL_NODE_ID || undefined;
   let transport = process.env.HOST_REPL_AGENT_TRANSPORT || "auto";
+  let enrollToken = process.env.HOST_REPL_ENROLL_TOKEN || undefined;
+  let credentialsPathArg = process.env.HOST_REPL_CREDENTIALS_PATH || undefined;
+  let description = process.env.HOST_REPL_NODE_DESC || undefined;
+  let tagsRaw = process.env.HOST_REPL_NODE_TAGS || undefined;
+
   for (let i = 0; i < args.length; i++) {
-    const next = args[i + 1];
-    if (args[i] === "--connect" && next) {
-      hubUrl = next;
-      i++;
-    } else if (args[i] === "--node-id" && next) {
-      nodeId = next;
-      i++;
-    } else if (args[i] === "--transport" && next) {
-      transport = next;
-      i++;
+    const arg = args[i] ?? "";
+    const eqIdx = arg.indexOf("=");
+    const flag = eqIdx > 0 ? arg.slice(0, eqIdx) : arg;
+    const inlineVal = eqIdx > 0 ? arg.slice(eqIdx + 1) : undefined;
+    const val = inlineVal !== undefined ? inlineVal : args[i + 1];
+    const takeValue = (): string | undefined => {
+      if (inlineVal !== undefined) return inlineVal;
+      if (val !== undefined) {
+        i++;
+        return val;
+      }
+      return undefined;
+    };
+
+    if (flag === "--connect") {
+      const v = takeValue();
+      if (v) hubUrl = v;
+    } else if (flag === "--node-id") {
+      const v = takeValue();
+      if (v) nodeId = v;
+    } else if (flag === "--transport") {
+      const v = takeValue();
+      if (v) transport = v;
+    } else if (flag === "--enroll") {
+      const v = takeValue();
+      if (v) enrollToken = v;
+    } else if (flag === "--credentials") {
+      const v = takeValue();
+      if (v) credentialsPathArg = v;
+    } else if (flag === "--description") {
+      const v = takeValue();
+      if (v !== undefined) description = v;
+    } else if (flag === "--tags") {
+      const v = takeValue();
+      if (v !== undefined) tagsRaw = v;
     }
   }
   const nodeToken = process.env.HOST_REPL_NODE_TOKEN || "";
 
+  if (!hubUrl.trim()) {
+    throw new Error("Hub URL is required (--connect <url> or HOST_REPL_HUB_URL).");
+  }
+
   const config = loadConfig();
+  const credentialsPath =
+    credentialsPathArg?.trim() || defaultAgentCredentialsPath(config.stateDir);
+  const tags = parseTags(tagsRaw);
+
+  const resolved = await resolveOrEnrollAgentCredentials({
+    hubUrl,
+    nodeToken,
+    enrollToken,
+    nodeId,
+    credentialsPath,
+    description,
+    tags,
+    defaultShell: config.defaultShell,
+  });
+
+  if (resolved.source === "explicit") {
+    console.log(
+      `[host-repl-agent] using explicit node token${resolved.nodeId ? ` for node '${resolved.nodeId}'` : ""}`,
+    );
+  } else if (resolved.source === "stored") {
+    console.log(
+      `[host-repl-agent] using stored credential for node '${resolved.nodeId}' from ${credentialsPath} (status: ${resolved.status})`,
+    );
+  } else {
+    console.log(
+      `[host-repl-agent] enrolled as node '${resolved.nodeId}' (status: ${resolved.status}); credentials saved to ${credentialsPath}`,
+    );
+  }
+
   const startedAt = Date.now();
   let shellEnvStatus: ShellEnvStatus = {
     loaded: false,
@@ -489,12 +1050,24 @@ async function main(): Promise<void> {
 
   await runAgentClient({
     hubUrl,
-    nodeToken,
-    nodeId,
+    nodeToken: resolved.nodeToken,
+    nodeId: resolved.nodeId,
     transport,
     callTool,
     defaultShell: shellRuntime.getStats().default_shell,
     signal: controller.signal,
+    initialStatus: resolved.status,
+    onStatusActive: (activeNodeId) => {
+      if (resolved.status === "pending" && credentialsPath) {
+        const targetId = activeNodeId || resolved.nodeId;
+        if (targetId && markAgentCredentialActive(credentialsPath, hubUrl, targetId)) {
+          resolved.status = "active";
+          console.log(
+            `[host-repl-agent] updated stored credential status for node '${targetId}' to active`,
+          );
+        }
+      }
+    },
   });
 }
 

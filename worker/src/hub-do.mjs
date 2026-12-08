@@ -1,3 +1,16 @@
+import {
+  AGENT_CLOSE_CODE_REPLACED,
+  AGENT_CLOSE_CODE_REVOKED,
+  DEFAULT_AGENT_CAPABILITIES,
+  MAX_ENROLL_BODY_BYTES,
+  extractBearerToken,
+  mergeNodes,
+  parseAutoApproveFlag,
+  parseMaxDynamicNodes,
+  resolveDefaultNodeId,
+  timingSafeEqualUtf8,
+  validateEnrollRequest,
+} from "../../src/hub/enroll-core.ts";
 import { WorkerDashboardUI } from "./dashboard.mjs";
 import { WorkerExternalIdp } from "./idp.mjs";
 import { handleMcpMessage } from "./mcp-tools.mjs";
@@ -7,6 +20,8 @@ import {
   decodeBase64Json,
   jsonResponse,
   randomHex,
+  randomUrlSafe,
+  sha256Hex,
   textResponse,
   timingSafeEqualStr,
 } from "./utils.mjs";
@@ -16,6 +31,48 @@ const MAX_AUDIT_ROWS = 500;
 // Kept for each machine on top of those, so that a busy one does not push out the others.
 const MAX_AUDIT_ROWS_PER_NODE = 50;
 const AUDIT_SWEEP_EVERY = 50;
+const DEFAULT_NODE_META_KEY = "default_node";
+const NO_STORE = { "Cache-Control": "no-store" };
+
+function parseJsonList(raw) {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v) => typeof v === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Reads at most `limit` bytes of the body; `null` when it is larger. */
+async function readBodyLimited(request, limit) {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      try {
+        await reader.cancel();
+      } catch {
+        // ignore
+      }
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
 
 export class HubCore {
   constructor(ctx, env) {
@@ -32,6 +89,10 @@ export class HubCore {
     ) {
       ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     }
+
+    this.enrollToken = env.ENROLL_TOKEN ? String(env.ENROLL_TOKEN).trim() : "";
+    this.enrollAutoApprove = parseAutoApproveFlag(env.ENROLL_AUTO_APPROVE);
+    this.maxDynamicNodes = parseMaxDynamicNodes(env.MAX_DYNAMIC_NODES);
 
     this._initSchema();
     this._loadNodesConfig();
@@ -58,8 +119,15 @@ export class HubCore {
       env,
       externalIdp: this.idp,
       isBearerAuthorized: (req) => this.isAuthorized(req),
+      nodeAdmin: {
+        list: () => this.adminListNodes(),
+        approve: (id) => this.approveNode(id),
+        rotateToken: (id) => this.rotateNodeToken(id),
+        remove: (id) => this.removeNode(id),
+        setDefault: (id) => this.setDefaultNode(id),
+      },
       getFleetData: (node) => {
-        const listed = this.listNodes();
+        const listed = this.listNodes({ includePending: true });
         const lastUsed = this._getLastUsed();
         return {
           ok: true,
@@ -70,6 +138,8 @@ export class HubCore {
             default_node: listed.default_node,
             total_nodes: listed.total_nodes,
             online_nodes: listed.online_nodes,
+            pending_nodes: listed.pending_nodes,
+            features: this.getFeatures(),
             hostname: "cloudflare-workers-do",
             platform: "workers",
             arch: "v8",
@@ -103,6 +173,21 @@ export class HubCore {
         ts INTEGER NOT NULL,
         payload_json TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS registered_nodes (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL DEFAULT 'agent',
+        status TEXT NOT NULL DEFAULT 'active',
+        token_hash TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        capabilities_json TEXT NOT NULL DEFAULT '[]',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS hub_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
     `);
     try {
       this.sql.exec(
@@ -113,9 +198,16 @@ export class HubCore {
     }
   }
 
+  /** Static nodes come from env (NODES_CONFIG / NODE_TOKEN); dynamic ones from SQLite. */
   _loadNodesConfig() {
-    this.nodes = new Map();
-    this.defaultNodeId = null;
+    this._loadStaticNodes();
+    this._loadDynamicNodes();
+    this._rebuildNodes();
+  }
+
+  _loadStaticNodes() {
+    this.staticNodes = new Map();
+    this.staticDefaultNodeId = null;
     this.configWarnings = [];
 
     const rawConfig = this.env.NODES_CONFIG ? String(this.env.NODES_CONFIG).trim() : "";
@@ -153,18 +245,19 @@ export class HubCore {
           this.configWarnings.push(`HTTP node '${id}' missing url; skipped.`);
           continue;
         }
-        this.nodes.set(id, {
+        this.staticNodes.set(id, {
           ...entry,
           id,
           description: entry.description || "",
           tags: Array.isArray(entry.tags) ? entry.tags : [],
+          status: "active",
         });
       }
 
-      if (parsed.default_node && this.nodes.has(parsed.default_node)) {
-        this.defaultNodeId = parsed.default_node;
+      if (parsed.default_node && this.staticNodes.has(parsed.default_node)) {
+        this.staticDefaultNodeId = parsed.default_node;
       } else {
-        this.defaultNodeId = this.nodes.keys().next().value || null;
+        this.staticDefaultNodeId = this.staticNodes.keys().next().value || null;
       }
       return;
     }
@@ -173,15 +266,74 @@ export class HubCore {
     const nodeToken = this.env.NODE_TOKEN ? String(this.env.NODE_TOKEN).trim() : "";
     if (nodeToken) {
       const nodeId = (this.env.NODE_ID ? String(this.env.NODE_ID).trim() : "") || "default";
-      this.nodes.set(nodeId, {
+      this.staticNodes.set(nodeId, {
         id: nodeId,
         type: "agent",
         token: nodeToken,
         description: this.env.NODE_DESCRIPTION || "Remote reverse-tunnel agent",
         tags: ["agent"],
+        status: "active",
       });
-      this.defaultNodeId = nodeId;
+      this.staticDefaultNodeId = nodeId;
     }
+  }
+
+  /** One SELECT per DO instantiation (or admin change); never touched on idle / ping. */
+  _loadDynamicNodes() {
+    this.dynamicNodes = new Map();
+    const rows = this.sql
+      .exec(
+        "SELECT id, type, status, token_hash, description, tags_json, capabilities_json, created_at, updated_at FROM registered_nodes ORDER BY created_at, id"
+      )
+      .toArray();
+    for (const row of rows) {
+      const id = String(row.id);
+      this.dynamicNodes.set(id, {
+        id,
+        type: "agent",
+        status: row.status === "pending" ? "pending" : "active",
+        token_hash: String(row.token_hash),
+        description: String(row.description || ""),
+        tags: parseJsonList(row.tags_json),
+        capabilities: parseJsonList(row.capabilities_json),
+        created_at: Number(row.created_at),
+        updated_at: Number(row.updated_at),
+      });
+    }
+  }
+
+  _getPersistedDefault() {
+    const rows = this.sql
+      .exec("SELECT value FROM hub_meta WHERE key = ?", DEFAULT_NODE_META_KEY)
+      .toArray();
+    return rows.length > 0 ? String(rows[0].value) : null;
+  }
+
+  /** Merges static (always wins) and dynamic nodes, then resolves the default node. */
+  _rebuildNodes() {
+    this.nodes = mergeNodes(this.staticNodes.values(), this.dynamicNodes.values());
+    const activeNodeIds = [];
+    for (const [id, cfg] of this.nodes) {
+      if (cfg.status !== "pending") activeNodeIds.push(id);
+    }
+    this.defaultNodeId = resolveDefaultNodeId({
+      persistedDefault: this._getPersistedDefault(),
+      staticDefault: this.staticDefaultNodeId,
+      activeNodeIds,
+    });
+  }
+
+  _refreshDynamicNodes() {
+    this._loadDynamicNodes();
+    this._rebuildNodes();
+  }
+
+  getFeatures() {
+    return {
+      dynamic_nodes: true,
+      enroll_enabled: Boolean(this.enrollToken),
+      enroll_auto_approve: this.enrollAutoApprove,
+    };
   }
 
   writeAudit(entry) {
@@ -285,27 +437,44 @@ export class HubCore {
     return this.ctx.getWebSockets(nodeId);
   }
 
-  _authenticateAgent(request) {
-    const auth = request.headers.get("authorization") || "";
-    if (!auth.startsWith("Bearer ")) return null;
-    const token = auth.slice(7).trim();
-    if (!token) return null;
+  _closeNodeSockets(nodeId, code, reason) {
+    for (const ws of this._getActiveAgentSockets(nodeId)) {
+      try {
+        ws.close(code, reason);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  async _authenticateAgent(request) {
+    const token = extractBearerToken(request.headers.get("authorization"));
+    if (!token) return { status: "unauthorized" };
+
+    let presentedHash = null;
+    const matches = async (cfg) => {
+      if (cfg.source === "dynamic") {
+        if (presentedHash === null) presentedHash = await sha256Hex(token);
+        return timingSafeEqualStr(cfg.token_hash, presentedHash);
+      }
+      return timingSafeEqualStr(cfg.token, token);
+    };
 
     const requestedId = request.headers.get("x-node-id")?.trim() || null;
     if (requestedId) {
       const cfg = this.nodes.get(requestedId);
-      if (cfg && cfg.type === "agent" && timingSafeEqualStr(cfg.token, token)) {
-        return cfg;
+      if (cfg && cfg.type === "agent" && (await matches(cfg))) {
+        return { status: cfg.status === "pending" ? "pending" : "ok", cfg };
       }
-      return null;
+      return { status: "unauthorized" };
     }
 
     for (const cfg of this.nodes.values()) {
-      if (cfg.type === "agent" && timingSafeEqualStr(cfg.token, token)) {
-        return cfg;
+      if (cfg.type === "agent" && (await matches(cfg))) {
+        return { status: cfg.status === "pending" ? "pending" : "ok", cfg };
       }
     }
-    return null;
+    return { status: "unauthorized" };
   }
 
   async isAuthorized(request) {
@@ -321,23 +490,42 @@ export class HubCore {
     return false;
   }
 
-  listNodes() {
+  listNodes({ includePending = false } = {}) {
     const list = [];
+    let totalActive = 0;
+    let onlineActive = 0;
+    let pendingCount = 0;
+
     for (const [id, cfg] of this.nodes.entries()) {
+      const source = cfg.source || "static";
+      const status = cfg.status === "pending" ? "pending" : "active";
+      const isPending = status === "pending";
+
       if (cfg.type === "agent") {
-        const sockets = this._getActiveAgentSockets(id);
+        if (isPending) {
+          pendingCount++;
+          if (!includePending) continue;
+        }
+        const sockets = isPending ? [] : this._getActiveAgentSockets(id);
         const activeWs = sockets.length > 0 ? sockets[sockets.length - 1] : null;
+        if (!isPending) {
+          totalActive++;
+          if (activeWs) onlineActive++;
+        }
         const att = activeWs?.deserializeAttachment?.() || null;
-        const info = att?.info || this._getCachedNodeInfo(id) || null;
+        const attInfo = att?.info && Object.keys(att.info).length > 0 ? att.info : null;
+        const info = attInfo || this._getCachedNodeInfo(id) || null;
         const caps =
           Array.isArray(info?.capabilities) && info.capabilities.length > 0
             ? info.capabilities
             : Array.isArray(cfg.capabilities) && cfg.capabilities.length > 0
               ? cfg.capabilities
-              : ["shell_exec", "shell_bg", "js_eval", "read_image", "host_status"];
+              : [...DEFAULT_AGENT_CAPABILITIES];
         list.push({
           id,
           type: "agent",
+          source,
+          status,
           transport: "websocket",
           online: Boolean(activeWs),
           is_default: id === this.defaultNodeId,
@@ -352,24 +540,154 @@ export class HubCore {
           capabilities: caps,
         });
       } else if (cfg.type === "http") {
+        totalActive++;
+        onlineActive++;
         list.push({
           id,
           type: "http",
+          source,
+          status: "active",
           online: true,
           is_default: id === this.defaultNodeId,
           description: cfg.description,
           tags: cfg.tags,
           url: cfg.url,
-          capabilities: ["shell_exec", "shell_bg", "js_eval", "read_image", "host_status"],
+          capabilities: [...DEFAULT_AGENT_CAPABILITIES],
         });
       }
     }
     return {
       ok: true,
       default_node: this.defaultNodeId,
-      total_nodes: list.length,
-      online_nodes: list.filter((n) => n.online).length,
+      total_nodes: totalActive,
+      online_nodes: onlineActive,
+      pending_nodes: pendingCount,
       nodes: list,
+    };
+  }
+
+  adminListNodes() {
+    const listed = this.listNodes({ includePending: true });
+    const lastUsed = this._getLastUsed();
+    return {
+      ok: true,
+      default_node: listed.default_node,
+      total_nodes: listed.total_nodes,
+      online_nodes: listed.online_nodes,
+      pending_nodes: listed.pending_nodes,
+      max_dynamic_nodes: this.maxDynamicNodes,
+      dynamic_count: this.dynamicNodes.size,
+      features: this.getFeatures(),
+      nodes: listed.nodes.map((n) => ({
+        ...n,
+        last_used_at: lastUsed.has(n.id) ? new Date(lastUsed.get(n.id)).toISOString() : null,
+      })),
+    };
+  }
+
+  approveNode(nodeId) {
+    const cfg = this.nodes.get(nodeId);
+    if (!cfg) {
+      return { ok: false, status: 404, error: `Unknown node '${nodeId}'.` };
+    }
+    if (cfg.source === "static") {
+      return { ok: false, status: 400, error: "Static nodes cannot be modified dynamically." };
+    }
+    if (cfg.status === "pending") {
+      this.sql.exec(
+        "UPDATE registered_nodes SET status = 'active', updated_at = ? WHERE id = ?",
+        Date.now(),
+        nodeId
+      );
+      this._refreshDynamicNodes();
+      this.writeAudit({ event: "node_approved", node: nodeId });
+    }
+    return {
+      ok: true,
+      node_id: nodeId,
+      status: "active",
+      default_node: this.defaultNodeId,
+    };
+  }
+
+  async rotateNodeToken(nodeId) {
+    const cfg = this.nodes.get(nodeId);
+    if (!cfg) {
+      return { ok: false, status: 404, error: `Unknown node '${nodeId}'.` };
+    }
+    if (cfg.source === "static") {
+      return { ok: false, status: 400, error: "Static nodes cannot be modified dynamically." };
+    }
+    const newToken = `nt_${randomUrlSafe(32)}`;
+    const tokenHash = await sha256Hex(newToken);
+    const current = this.nodes.get(nodeId);
+    if (!current || current.source === "static") {
+      return { ok: false, status: 404, error: `Unknown node '${nodeId}'.` };
+    }
+    this.sql.exec(
+      "UPDATE registered_nodes SET token_hash = ?, updated_at = ? WHERE id = ?",
+      tokenHash,
+      Date.now(),
+      nodeId
+    );
+    this._refreshDynamicNodes();
+    this._closeNodeSockets(nodeId, AGENT_CLOSE_CODE_REVOKED, "Token rotated");
+    this.writeAudit({ event: "node_token_rotated", node: nodeId });
+    return {
+      ok: true,
+      node_id: nodeId,
+      node_token: newToken,
+    };
+  }
+
+  removeNode(nodeId) {
+    const cfg = this.nodes.get(nodeId);
+    if (!cfg) {
+      return { ok: false, status: 404, error: `Unknown node '${nodeId}'.` };
+    }
+    if (cfg.source === "static") {
+      return { ok: false, status: 400, error: "Static nodes cannot be modified dynamically." };
+    }
+    this.sql.exec("DELETE FROM registered_nodes WHERE id = ?", nodeId);
+    this.sql.exec("DELETE FROM node_info_cache WHERE node_id = ?", nodeId);
+    this.sql.exec(
+      "DELETE FROM hub_meta WHERE key = ? AND value = ?",
+      DEFAULT_NODE_META_KEY,
+      nodeId
+    );
+    this._refreshDynamicNodes();
+    this._closeNodeSockets(nodeId, AGENT_CLOSE_CODE_REVOKED, "Node revoked");
+    this.writeAudit({ event: "node_removed", node: nodeId });
+    return {
+      ok: true,
+      node_id: nodeId,
+      removed: true,
+      default_node: this.defaultNodeId,
+    };
+  }
+
+  setDefaultNode(nodeId) {
+    const cfg = this.nodes.get(nodeId);
+    if (!cfg) {
+      return { ok: false, status: 404, error: `Unknown node '${nodeId}'.` };
+    }
+    if (cfg.status === "pending") {
+      return {
+        ok: false,
+        status: 409,
+        error: "Pending node cannot be set as default before approval.",
+      };
+    }
+    this.sql.exec(
+      "INSERT OR REPLACE INTO hub_meta (key, value) VALUES (?, ?)",
+      DEFAULT_NODE_META_KEY,
+      nodeId
+    );
+    this.defaultNodeId = nodeId;
+    this.writeAudit({ event: "default_node_changed", node: nodeId });
+    return {
+      ok: true,
+      default_node: nodeId,
     };
   }
 
@@ -390,9 +708,16 @@ export class HubCore {
     if (!target) {
       throw new Error("No target node specified and no default_node configured.");
     }
-    if (!this.nodes.has(target)) {
-      const available = Array.from(this.nodes.keys()).join(", ");
+    const cfg = this.nodes.get(target);
+    if (!cfg) {
+      const available = Array.from(this.nodes.values())
+        .filter((c) => c.status !== "pending")
+        .map((c) => c.id)
+        .join(", ");
       throw new Error(`Unknown node '${target}'. Available nodes: ${available || "(none)"}`);
+    }
+    if (cfg.status === "pending") {
+      throw new Error(`Agent node '${target}' is pending approval.`);
     }
     return target;
   }
@@ -505,28 +830,123 @@ export class HubCore {
     return rpcResp?.result;
   }
 
-  _handleAgentWsUpgrade(request) {
+  async _handleAgentRegister(request) {
+    if (!this.enrollToken) {
+      return jsonResponse(
+        { ok: false, error: "Dynamic host enrollment is not enabled on this hub." },
+        403,
+        NO_STORE
+      );
+    }
+    const presented = extractBearerToken(request.headers.get("authorization"));
+    if (!presented || !timingSafeEqualUtf8(presented, this.enrollToken)) {
+      return jsonResponse({ ok: false, error: "Unauthorized enrollment token." }, 401, NO_STORE);
+    }
+
+    const raw = await readBodyLimited(request, MAX_ENROLL_BODY_BYTES);
+    if (raw === null) {
+      return jsonResponse({ ok: false, error: "Enrollment payload too large." }, 413, NO_STORE);
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return jsonResponse({ ok: false, error: "Invalid JSON body." }, 400, NO_STORE);
+    }
+
+    const validated = validateEnrollRequest(parsed);
+    if (!validated.ok) {
+      return jsonResponse({ ok: false, error: validated.error }, validated.status, NO_STORE);
+    }
+
+    const { nodeId, description, tags, capabilities, info } = validated.value;
+    if (this.nodes.has(nodeId)) {
+      return jsonResponse(
+        { ok: false, error: `Node '${nodeId}' is already registered.` },
+        409,
+        NO_STORE
+      );
+    }
+    if (this.dynamicNodes.size >= this.maxDynamicNodes) {
+      return jsonResponse(
+        { ok: false, error: `Dynamic node limit reached (${this.maxDynamicNodes}).` },
+        429,
+        NO_STORE
+      );
+    }
+
+    const nodeToken = `nt_${randomUrlSafe(32)}`;
+    const tokenHash = await sha256Hex(nodeToken);
+
+    // Re-check after async hash in case of concurrent enrollment requests
+    if (this.nodes.has(nodeId)) {
+      return jsonResponse(
+        { ok: false, error: `Node '${nodeId}' is already registered.` },
+        409,
+        NO_STORE
+      );
+    }
+    if (this.dynamicNodes.size >= this.maxDynamicNodes) {
+      return jsonResponse(
+        { ok: false, error: `Dynamic node limit reached (${this.maxDynamicNodes}).` },
+        429,
+        NO_STORE
+      );
+    }
+
+    const status = this.enrollAutoApprove ? "active" : "pending";
+    const now = Date.now();
+    this.sql.exec(
+      `INSERT INTO registered_nodes
+        (id, type, status, token_hash, description, tags_json, capabilities_json, created_at, updated_at)
+       VALUES (?, 'agent', ?, ?, ?, ?, ?, ?, ?)`,
+      nodeId,
+      status,
+      tokenHash,
+      description,
+      JSON.stringify(tags),
+      JSON.stringify(capabilities),
+      now,
+      now
+    );
+    this._saveCachedNodeInfo(nodeId, info);
+    this._refreshDynamicNodes();
+    this.writeAudit({
+      event: "node_registered",
+      node: nodeId,
+      status,
+      platform: info.platform || null,
+      hostname: info.hostname || null,
+    });
+
+    return jsonResponse(
+      { ok: true, node_id: nodeId, node_token: nodeToken, status },
+      201,
+      NO_STORE
+    );
+  }
+
+  async _handleAgentWsUpgrade(request) {
     const upgradeHeader = (request.headers.get("upgrade") || "").toLowerCase();
     if (upgradeHeader !== "websocket") {
       return textResponse("Expected Upgrade: websocket", 426, { Upgrade: "websocket" });
     }
 
-    const cfg = this._authenticateAgent(request);
-    if (!cfg) {
+    const auth = await this._authenticateAgent(request);
+    if (auth.status === "pending") {
+      return textResponse("Agent node is pending approval", 403);
+    }
+    if (auth.status !== "ok") {
       return textResponse("Unauthorized agent", 401);
     }
+    const { cfg } = auth;
 
     const info = decodeBase64Json(request.headers.get("x-node-info"));
     this._saveCachedNodeInfo(cfg.id, info);
 
     // Close previous connections for this node ID
-    for (const oldWs of this._getActiveAgentSockets(cfg.id)) {
-      try {
-        oldWs.close(4000, "Replaced by newer connection");
-      } catch {
-        // ignore
-      }
-    }
+    this._closeNodeSockets(cfg.id, AGENT_CLOSE_CODE_REPLACED, "Replaced by newer connection");
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
@@ -720,6 +1140,10 @@ export class HubCore {
         oauth: this.oauth.getStats(),
         hub: this.getHubSummary(),
       });
+    }
+
+    if (pathname === "/agent/register" && request.method === "POST") {
+      return this._handleAgentRegister(request);
     }
 
     if (pathname === "/agent/ws" && request.method === "GET") {

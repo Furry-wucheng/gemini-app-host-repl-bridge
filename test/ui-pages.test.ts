@@ -68,6 +68,15 @@ describe("page strings", () => {
     }
   });
 
+  it("say machine and hub rather than node or fleet", () => {
+    for (const key of keys) {
+      const en = MESSAGES[key].en.replace(/\bNODES_CONFIG\b|\bnodes\.json\b/g, "");
+      const zh = MESSAGES[key].zh.replace(/\bNODES_CONFIG\b|\bnodes\.json\b/g, "");
+      expect(en, `${key}.en`).not.toMatch(/\b(nodes?|fleet)\b/i);
+      expect(zh, `${key}.zh`).not.toMatch(/节点|集群|机群|\b(nodes?|fleet)\b/i);
+    }
+  });
+
   it("are all used, and nothing asks for one that does not exist", () => {
     const dir = path.resolve(__dirname, "../src/ui");
     const source = fs
@@ -159,6 +168,547 @@ describe("dashboard page", () => {
       expect(html).not.toMatch(/(?:src|href)="(?:https?:)?\/\//);
       expect(html).not.toMatch(/url\(|@import/);
     }
+  });
+
+  it("includes enrollment copy and dynamic pending payloads in #boot", () => {
+    const initial = {
+      ok: true,
+      now: Date.now(),
+      hub: {
+        features: { dynamic_nodes: true, enroll_enabled: true, enroll_auto_approve: false },
+        pending_nodes: 1,
+      },
+      nodes: [{ id: "edge-1", type: "agent", online: false, source: "dynamic", status: "pending" }],
+      audit: [],
+    };
+    const enHtml = renderDashboardPage({ lang: "en", initial });
+    const enBoot = JSON.parse(/id="boot">(.*?)<\/script>/s.exec(enHtml)?.[1] ?? "{}");
+    expect(enBoot.strings.status_pending).toBe("Waiting for approval");
+    expect(enBoot.strings.action_approve).toBe("Approve");
+    expect(enBoot.strings.event_node_registered).toContain("registered with the hub");
+    expect(enBoot.initial.hub.features.dynamic_nodes).toBe(true);
+    expect(enBoot.initial.nodes[0].status).toBe("pending");
+
+    const zhHtml = renderDashboardPage({ lang: "zh", initial });
+    const zhBoot = JSON.parse(/id="boot">(.*?)<\/script>/s.exec(zhHtml)?.[1] ?? "{}");
+    expect(zhBoot.strings.status_pending).toBe("待审批");
+    expect(zhBoot.strings.action_rotate_token).toBe("轮换令牌");
+    expect(zhBoot.strings.event_default_node_changed).toContain("默认机器");
+  });
+});
+
+interface MockElement {
+  tag: string;
+  id: string;
+  className: string;
+  classList: {
+    add: (...names: string[]) => void;
+    remove: (...names: string[]) => void;
+    toggle: (name: string, force?: boolean) => boolean;
+    contains: (name: string) => boolean;
+  };
+  dataset: Record<string, string>;
+  attrs: Record<string, string>;
+  style: { setProperty: (k: string, v: string) => void };
+  children: MockElement[];
+  parent: MockElement | null;
+  hidden: boolean;
+  disabled: boolean;
+  open: boolean;
+  value: string;
+  type: string;
+  clientWidth: number;
+  isConnected: boolean;
+  textContent: string;
+  listeners: Record<string, Array<(ev: Record<string, unknown>) => void>>;
+  appendChild: (child: MockElement) => MockElement;
+  insertBefore: (child: MockElement, ref: MockElement | null) => MockElement;
+  remove: () => void;
+  setAttribute: (k: string, v: string) => void;
+  getAttribute: (k: string) => string | null;
+  removeAttribute: (k: string) => void;
+  addEventListener: (name: string, fn: (ev: Record<string, unknown>) => void) => void;
+  click: () => void;
+  focus: () => void;
+  contains: (other: MockElement | null) => boolean;
+  matches: () => boolean;
+  getBoundingClientRect: () => { top: number; bottom: number };
+  querySelector: (sel: string) => MockElement | null;
+  querySelectorAll: (sel: string) => MockElement[];
+  findAll: (pred: (el: MockElement) => boolean) => MockElement[];
+  textAll: () => string;
+}
+
+function mountDashboard(
+  initial: Record<string, unknown>,
+  onFetch: (url: string, init?: RequestInit) => Promise<{ status: number; body?: unknown }>,
+  hash = "",
+) {
+  const html = renderDashboardPage({ lang: "en", initial });
+  const bootText = /id="boot">(.*?)<\/script>/s.exec(html)?.[1] ?? "{}";
+  const byId = new Map<string, MockElement>();
+  let activeEl: MockElement | null = null;
+  const intervals: Array<() => void> = [];
+
+  const makeEl = (tag: string, id = ""): MockElement => {
+    let rawText = "";
+    const classes = new Set<string>();
+    const node: MockElement = {
+      tag,
+      id,
+      get className() {
+        return [...classes].join(" ");
+      },
+      set className(v: string) {
+        classes.clear();
+        for (const c of String(v || "")
+          .split(/\s+/)
+          .filter(Boolean)) {
+          classes.add(c);
+        }
+      },
+      classList: {
+        add: (...names) => {
+          for (const n of names) classes.add(n);
+        },
+        remove: (...names) => {
+          for (const n of names) classes.delete(n);
+        },
+        toggle: (name, force) => {
+          const on = force === undefined ? !classes.has(name) : Boolean(force);
+          if (on) classes.add(name);
+          else classes.delete(name);
+          return on;
+        },
+        contains: (name) => classes.has(name),
+      },
+      dataset: {},
+      attrs: {},
+      style: { setProperty: () => {} },
+      children: [],
+      parent: null,
+      hidden: false,
+      disabled: false,
+      open: false,
+      value: "",
+      type: "",
+      clientWidth: 1024,
+      isConnected: true,
+      get textContent() {
+        return rawText;
+      },
+      set textContent(v: string) {
+        rawText = String(v ?? "");
+        if (rawText === "") {
+          for (const c of node.children) c.parent = null;
+          node.children = [];
+        }
+      },
+      listeners: {},
+      appendChild(child) {
+        if (child.parent) child.remove();
+        child.parent = node;
+        node.children.push(child);
+        return child;
+      },
+      insertBefore(child, ref) {
+        if (child.parent) child.remove();
+        child.parent = node;
+        const idx = ref ? node.children.indexOf(ref) : -1;
+        if (idx === -1) node.children.push(child);
+        else node.children.splice(idx, 0, child);
+        return child;
+      },
+      remove() {
+        if (!node.parent) return;
+        const i = node.parent.children.indexOf(node);
+        if (i !== -1) node.parent.children.splice(i, 1);
+        node.parent = null;
+      },
+      setAttribute(k, v) {
+        node.attrs[k] = String(v);
+      },
+      getAttribute(k) {
+        return k in node.attrs ? (node.attrs[k] ?? null) : null;
+      },
+      removeAttribute(k) {
+        delete node.attrs[k];
+      },
+      addEventListener(name, fn) {
+        const list = node.listeners[name] ?? [];
+        list.push(fn);
+        node.listeners[name] = list;
+      },
+      click() {
+        if (node.disabled) return;
+        for (const fn of node.listeners.click ?? []) fn.call(node, { target: node, detail: 1 });
+      },
+      focus() {
+        activeEl = node;
+      },
+      contains(other) {
+        let cur = other;
+        while (cur) {
+          if (cur === node) return true;
+          cur = cur.parent;
+        }
+        return false;
+      },
+      matches: () => false,
+      getBoundingClientRect: () => ({ top: 100, bottom: 140 }),
+      querySelector(sel) {
+        return node.querySelectorAll(sel)[0] ?? null;
+      },
+      querySelectorAll(sel) {
+        if (sel === "[data-id]") return node.findAll((x) => "id" in x.dataset);
+        if (sel.startsWith(".")) {
+          const cls = sel.slice(1);
+          return node.findAll((x) => x.classList.contains(cls));
+        }
+        return node.findAll((x) => x.tag === sel);
+      },
+      findAll(pred) {
+        const out: MockElement[] = [];
+        const walk = (cur: MockElement) => {
+          for (const c of cur.children) {
+            if (pred(c)) out.push(c);
+            walk(c);
+          }
+        };
+        walk(node);
+        return out;
+      },
+      textAll() {
+        if (!node.children.length) return rawText;
+        return [rawText, ...node.children.map((c) => c.textAll())].filter(Boolean).join(" ");
+      },
+    };
+    if (id) byId.set(id, node);
+    return node;
+  };
+
+  for (const m of html.matchAll(/\bid="([a-z-]+)"/g)) {
+    const id = m[1];
+    if (id && !byId.has(id)) makeEl("div", id);
+  }
+  const bootEl = byId.get("boot");
+  if (bootEl) bootEl.textContent = bootText;
+  const menuEl = byId.get("menu");
+  if (menuEl) menuEl.appendChild(makeEl("summary"));
+
+  const loc = { origin: "https://hub.example", pathname: "/", search: "", hash, href: "/" };
+  const doc = {
+    hidden: false,
+    documentElement: makeEl("html"),
+    body: makeEl("body"),
+    get activeElement() {
+      return activeEl;
+    },
+    getElementById: (id: string) => byId.get(id) ?? null,
+    createElement: (tag: string) => makeEl(tag),
+    addEventListener: () => {},
+    dispatchEvent: () => true,
+    execCommand: () => true,
+  };
+  const fetchCalls: Array<{ url: string; method: string }> = [];
+  const win = {
+    isSecureContext: false,
+    document: doc,
+    location: loc,
+    navigator: { languages: ["en-US"] },
+    history: {
+      replaceState: (_s: unknown, _t: string, nextUrl: string) => {
+        const i = nextUrl.indexOf("#");
+        loc.hash = i === -1 ? "" : nextUrl.slice(i);
+      },
+    },
+    innerHeight: 900,
+    scrollBy: () => {},
+    getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }),
+    matchMedia: () => ({ matches: false }),
+    ResizeObserver: class {
+      observe() {}
+    },
+    CustomEvent: class {
+      type: string;
+      detail: unknown;
+      constructor(type: string, opts?: { detail?: unknown }) {
+        this.type = type;
+        this.detail = opts?.detail;
+      }
+    },
+    AbortSignal: { timeout: () => undefined },
+    URLSearchParams,
+    Intl,
+    setInterval: (fn: () => void) => {
+      intervals.push(fn);
+      return intervals.length;
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    addEventListener: () => {},
+    getSelection: () => "",
+    fetch: async (url: string, init?: RequestInit) => {
+      fetchCalls.push({ url, method: init?.method ?? "GET" });
+      const res = await onFetch(url, init);
+      return {
+        status: res.status,
+        ok: res.status >= 200 && res.status < 300,
+        json: async () => res.body,
+      };
+    },
+  };
+  new vm.Script(DASHBOARD_CLIENT).runInContext(vm.createContext({ ...win, window: win }));
+
+  const flush = async () => {
+    for (let i = 0; i < 4; i++) await new Promise<void>((r) => setImmediate(r));
+  };
+  return {
+    el: (id: string) => byId.get(id) as MockElement,
+    loc,
+    fetchCalls,
+    poll: async () => {
+      for (const fn of intervals) fn();
+      await flush();
+    },
+    flush,
+    getActive: () => activeEl,
+  };
+}
+
+describe("dashboard machine management UI", () => {
+  it("renders zero management controls when dynamic_nodes is false or absent", async () => {
+    const payload = {
+      ok: true,
+      now: Date.now(),
+      hub: {
+        features: { dynamic_nodes: false, enroll_enabled: false, enroll_auto_approve: false },
+      },
+      nodes: [{ id: "local", type: "local", online: true, is_default: true }],
+      audit: [],
+    };
+    const app = mountDashboard(payload, async () => ({ status: 200, body: payload }));
+    const dev = app.el("desk").findAll((x) => x.classList.contains("dev"))[0];
+    dev?.click();
+    await app.flush();
+
+    const machine = app.el("machine");
+    expect(machine.hidden).toBe(false);
+    expect(machine.findAll((x) => x.classList.contains("machine-acts"))).toHaveLength(0);
+    expect(machine.textAll()).not.toContain("Added by");
+    expect(machine.textAll()).not.toContain("Rotate token");
+    expect(machine.textAll()).not.toContain("Remove");
+  });
+
+  it("shows enroll empty-state copy when enroll_enabled is true", () => {
+    const payload = {
+      ok: true,
+      now: Date.now(),
+      hub: { features: { dynamic_nodes: true, enroll_enabled: true, enroll_auto_approve: false } },
+      nodes: [],
+      audit: [],
+    };
+    const app = mountDashboard(payload, async () => ({ status: 200, body: payload }));
+    expect(app.el("headline").textContent).toBe("No machines set up yet");
+    expect(app.el("sub").textContent).toBe(MESSAGES.headline_empty_enroll.en);
+  });
+
+  it("shows calm pending headline when only pending machines exist", () => {
+    const payload = {
+      ok: true,
+      now: Date.now(),
+      hub: { features: { dynamic_nodes: true, enroll_enabled: true, enroll_auto_approve: false } },
+      nodes: [
+        { id: "new-box", type: "agent", online: false, source: "dynamic", status: "pending" },
+      ],
+      audit: [],
+    };
+    const app = mountDashboard(payload, async () => ({ status: 200, body: payload }));
+    expect(app.el("headline").textContent).toBe("1 machine waiting for approval.");
+    const dev = app.el("desk").findAll((x) => x.classList.contains("dev"))[0];
+    expect(dev?.classList.contains("pending")).toBe(true);
+    expect(dev?.classList.contains("off")).toBe(false);
+    expect(dev?.textAll()).toContain("Waiting for approval");
+  });
+
+  it("handles approve, set-default, rotate-token across polls, remove, errors, and 401", async () => {
+    let state = {
+      ok: true,
+      now: Date.now(),
+      hub: { features: { dynamic_nodes: true, enroll_enabled: true, enroll_auto_approve: false } },
+      nodes: [
+        {
+          id: "main",
+          type: "agent",
+          online: true,
+          is_default: true,
+          source: "static",
+          status: "active",
+        },
+        {
+          id: "backup",
+          type: "agent",
+          online: true,
+          is_default: false,
+          source: "static",
+          status: "active",
+        },
+        {
+          id: "edge.1",
+          type: "agent",
+          online: false,
+          is_default: false,
+          source: "dynamic",
+          status: "pending",
+        },
+      ],
+      audit: [
+        {
+          ts: new Date().toISOString(),
+          event: "node_registered",
+          node: "edge.1",
+          status: "pending",
+        },
+        { ts: new Date().toISOString(), event: "node_approved", node: "edge.1" },
+        { ts: new Date().toISOString(), event: "node_token_rotated", node: "edge.1" },
+        { ts: new Date().toISOString(), event: "node_removed", node: "old-box" },
+        { ts: new Date().toISOString(), event: "default_node_changed", node: "backup" },
+      ],
+    };
+    let nextMode: "ok" | "fail" | "unauth" = "ok";
+
+    const app = mountDashboard(state, async (url, init) => {
+      if (url.startsWith("/api/fleet")) return { status: 200, body: state };
+      if (nextMode === "unauth") return { status: 401, body: { ok: false, error: "unauthorized" } };
+      if (nextMode === "fail") return { status: 409, body: { ok: false, error: "already active" } };
+      if (url === "/api/nodes/edge.1/approve" && init?.method === "POST") {
+        state = {
+          ...state,
+          nodes: state.nodes.map((n) => (n.id === "edge.1" ? { ...n, status: "active" } : n)),
+        };
+        return { status: 200, body: { ok: true, node_id: "edge.1", status: "active" } };
+      }
+      if (url === "/api/nodes/backup/default" && init?.method === "POST") {
+        state = {
+          ...state,
+          nodes: state.nodes.map((n) => ({ ...n, is_default: n.id === "backup" })),
+        };
+        return { status: 200, body: { ok: true, default_node: "backup" } };
+      }
+      if (url === "/api/nodes/edge.1/rotate-token" && init?.method === "POST") {
+        return {
+          status: 200,
+          body: { ok: true, node_id: "edge.1", node_token: "tok_once_secret" },
+        };
+      }
+      if (url === "/api/nodes/edge.1" && init?.method === "DELETE") {
+        state = { ...state, nodes: state.nodes.filter((n) => n.id !== "edge.1") };
+        return { status: 200, body: { ok: true, node_id: "edge.1", removed: true } };
+      }
+      return { status: 404, body: { ok: false, error: "not found" } };
+    });
+
+    // Headline reflects only the 2 active machines; pending count is appended to sub.
+    expect(app.el("headline").textContent).toBe("All 2 machines are reachable");
+    expect(app.el("sub").textContent).toContain("1 machine waiting for approval.");
+    const rowsText = app.el("rows").textAll();
+    expect(rowsText).toContain("edge.1 registered with the hub.");
+    expect(rowsText).toContain("edge.1 was approved.");
+    expect(rowsText).toContain("Access token rotated for edge.1.");
+    expect(rowsText).toContain("old-box was removed from the hub.");
+    expect(rowsText).toContain("backup became the default machine.");
+
+    const selectDev = async (id: string) => {
+      const btn = app
+        .el("desk")
+        .findAll((x) => x.classList.contains("dev") && x.dataset.id === id)[0];
+      btn?.click();
+      await app.flush();
+    };
+    const actById = (id: string) => app.el("machine").findAll((x) => x.dataset.id === id)[0];
+
+    // Static default machine shows origin fact and no action bar.
+    await selectDev("main");
+    expect(app.el("machine").textAll()).toContain("Hub config");
+    expect(app.el("machine").findAll((x) => x.classList.contains("machine-acts"))).toHaveLength(0);
+
+    // Static non-default machine shows only Set as default.
+    await selectDev("backup");
+    expect(actById("act:default")?.textContent).toBe("Set as default");
+    expect(actById("act:rotate")).toBeUndefined();
+    expect(actById("act:remove")).toBeUndefined();
+    actById("act:default")?.click();
+    await app.flush();
+    expect(app.el("said").textContent).toBe("backup is now the default machine.");
+    expect(actById("act:default")).toBeUndefined();
+
+    // Pending dynamic machine shows status fact, Approve, Rotate token, Remove (no Set as default).
+    await selectDev("edge.1");
+    expect(app.el("machine").textAll()).toContain("Registered automatically");
+    expect(app.el("machine").textAll()).toContain("Waiting for approval");
+    expect(app.el("machine").textAll()).not.toContain("Problem");
+    expect(actById("act:approve")?.classList.contains("primary")).toBe(true);
+    expect(actById("act:default")).toBeUndefined();
+    expect(actById("act:remove")?.classList.contains("danger")).toBe(true);
+
+    // Failed action renders role=alert error without breaking state.
+    nextMode = "fail";
+    actById("act:approve")?.click();
+    await app.flush();
+    const alert = app.el("machine").findAll((x) => x.attrs.role === "alert")[0];
+    expect(alert?.textContent).toBe("Action failed: already active");
+
+    // Successful approve clears error and transitions machine to active.
+    nextMode = "ok";
+    actById("act:approve")?.click();
+    await app.flush();
+    expect(app.el("said").textContent).toBe("edge.1 approved.");
+    expect(actById("act:approve")).toBeUndefined();
+    expect(actById("act:default")).toBeDefined();
+
+    // Rotate token uses two-step inline confirmation that survives a 5s poll and Escape cancels.
+    actById("act:rotate")?.click();
+    await app.poll();
+    expect(actById("act:rotate-confirm")).toBeDefined();
+    for (const fn of app.el("machine").listeners.keydown ?? []) fn({ key: "Escape" });
+    expect(actById("act:rotate")).toBeDefined();
+
+    // Confirming rotate reveals one-time token box across polls until dismissed.
+    actById("act:rotate")?.click();
+    actById("act:rotate-confirm")?.click();
+    await app.flush();
+    await app.poll();
+    const tokenBox = app.el("machine").findAll((x) => x.classList.contains("token-box"))[0];
+    expect(tokenBox?.textAll()).toContain("tok_once_secret");
+    expect(actById("act:copy-token")).toBeDefined();
+    actById("act:dismiss-token")?.click();
+    expect(app.el("machine").findAll((x) => x.classList.contains("token-box"))).toHaveLength(0);
+
+    // Switching machines clears a revealed one-time token.
+    actById("act:rotate")?.click();
+    actById("act:rotate-confirm")?.click();
+    await app.flush();
+    await selectDev("backup");
+    await selectDev("edge.1");
+    expect(app.el("machine").findAll((x) => x.classList.contains("token-box"))).toHaveLength(0);
+
+    // Cancel dismisses inline remove confirmation; confirming sends DELETE and clears selection.
+    actById("act:remove")?.click();
+    actById("act:cancel")?.click();
+    expect(actById("act:remove")).toBeDefined();
+    actById("act:remove")?.click();
+    actById("act:remove-confirm")?.click();
+    await app.flush();
+    expect(app.el("machine").hidden).toBe(true);
+    expect(app.el("said").textContent).toBe("edge.1 removed.");
+    expect(app.fetchCalls).toContainEqual({ url: "/api/nodes/edge.1", method: "DELETE" });
+
+    // 401 on an action redirects to /login.
+    nextMode = "unauth";
+    await selectDev("main");
+    actById("act:default")?.click();
+    await app.flush();
+    expect(app.loc.href).toBe("/login");
   });
 });
 
