@@ -63,14 +63,31 @@ HOST_REPL_NODES_CONFIG=/path/to/nodes.json \
 HOST_REPL_OAUTH_ENABLED=1 \
 HOST_REPL_OAUTH_PASSWORD="your-strong-password" \
 HOST_REPL_PUBLIC_URL="https://hub.example.com" \
+HOST_REPL_ENROLL_TOKEN="your-shared-enroll-token" \
 node dist/cli/server.js
 ```
 
-You send `kill -HUP <pid>` after editing `nodes.json` so the Hub reloads node definitions without dropping unaffected agent connections.
+- Setting `HOST_REPL_ENROLL_TOKEN` enables zero-disconnect dynamic host enrollment (`POST /agent/register`). Dynamically enrolled nodes and the persisted `default_node` are stored atomically in `<stateDir>/dynamic-nodes.json` (`0600` permissions, SHA-256 token hashes only).
+- Set `HOST_REPL_ENROLL_AUTO_APPROVE=0` to hold newly enrolled machines in `pending` until approved in the Dashboard or via API (defaults to `1`, auto-activating immediately).
+- Static entries in `nodes.json` always take precedence over dynamic nodes with the same ID.
+- You send `kill -HUP <pid>` after editing `nodes.json` so the Hub reloads static definitions while preserving dynamic nodes and unaffected agent connections.
 
 ## 3. Connect Remote Agents
 
-You run the agent command on each macOS, Windows, or Linux machine:
+### Option A: One-command auto-enrollment (recommended)
+
+With `HOST_REPL_ENROLL_TOKEN` configured on the Hub, run this once on each new macOS, Windows, or Linux machine:
+
+```bash
+HOST_REPL_ENROLL_TOKEN="your-shared-enroll-token" \
+node dist/cli/agent.js --connect https://hub.example.com
+```
+
+On first start, the agent registers via `POST /agent/register`, receives a unique per-host `nt_...` token, saves it locally with `0600` permissions (`~/.local/share/host-repl-mcp/agent-credentials.json`), and connects automatically. Subsequent restarts reuse the saved credential without re-enrolling. Pass `--node-id <name>`, `--description "<text>"`, or `--tags "linux,gpu"` to customize metadata.
+
+### Option B: Pre-configured static token
+
+If you defined the agent statically in `nodes.json`:
 
 ```bash
 HOST_REPL_NODE_ID=mac \
@@ -80,9 +97,17 @@ node dist/cli/agent.js --connect https://hub.example.com
 
 You pass `--transport ws` or `--transport sse` if you need to force a specific transport.
 
-## Fleet Dashboard
+## Fleet Dashboard & Node Management API
 
-You open `https://hub.example.com/` in a browser and sign in with `HOST_REPL_OAUTH_PASSWORD`. The dashboard displays node online status, metadata, probe latency, capabilities, and recent audit logs.
+You open `https://hub.example.com/` in a browser and sign in with `HOST_REPL_OAUTH_PASSWORD`. The dashboard displays node online status, metadata, probe latency, capabilities, and recent audit logs, and provides controls to approve pending machines, rotate tokens, change the default node, or remove dynamic machines without restarting the Hub.
+
+All `/api/nodes*` endpoints accept either a Dashboard session cookie (with same-origin `Origin` check on mutating requests) or a Bearer token (`token` file or OAuth access token):
+
+- `GET /api/nodes` — list all static and dynamic nodes (including `pending`), counts, and Hub feature flags.
+- `POST /api/nodes/:id/approve` — approve a `pending` dynamic node.
+- `POST /api/nodes/:id/rotate-token` — issue a new one-time `nt_...` token and immediately close the node's active stream.
+- `POST /api/nodes/:id/default` — persist `default_node` for any `active` static or dynamic node (`409` on `pending`).
+- `DELETE /api/nodes/:id` — remove a dynamic node, disconnect its active stream, and fall back `default_node` if needed (`400` on static nodes).
 
 ![Host REPL Fleet Dashboard](/images/hub-dashboard-en.png)
 

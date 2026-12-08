@@ -63,14 +63,31 @@ HOST_REPL_NODES_CONFIG=/path/to/nodes.json \
 HOST_REPL_OAUTH_ENABLED=1 \
 HOST_REPL_OAUTH_PASSWORD="your-strong-password" \
 HOST_REPL_PUBLIC_URL="https://hub.example.com" \
+HOST_REPL_ENROLL_TOKEN="your-shared-enroll-token" \
 node dist/cli/server.js
 ```
 
-你修改 `nodes.json` 后向 Hub 进程发送 `kill -HUP <pid>`，Hub 在不断开未受影响 Agent 连接的情况下重载节点配置。
+- 配置 `HOST_REPL_ENROLL_TOKEN` 后即开启零断联动态主机注册（`POST /agent/register`）。动态节点记录与持久化的 `default_node` 以原子写入保存在 `<stateDir>/dynamic-nodes.json`（权限 `0600`，仅保存 token 的 SHA-256 哈希）。
+- 将 `HOST_REPL_ENROLL_AUTO_APPROVE=0` 可让新注册机器进入 `pending` 队列，等待你在控制面板或 API 中手动批准（默认 `1`，即插即用自动激活）。
+- `nodes.json` 中的静态节点始终优先于同名动态节点。
+- 修改 `nodes.json` 后向 Hub 进程发送 `kill -HUP <pid>`，Hub 会热重载静态配置，同时保留已注册的动态节点与未受影响的在线连接。
 
 ## 3. 连接远端 Agent
 
-你在每台 macOS、Windows 或 Linux 机器上运行 Agent 命令：
+### 方式 A：单条命令自动注册（推荐）
+
+在 Hub 已配置 `HOST_REPL_ENROLL_TOKEN` 的前提下，在新机器（macOS、Windows 或 Linux）上直接运行：
+
+```bash
+HOST_REPL_ENROLL_TOKEN="your-shared-enroll-token" \
+node dist/cli/agent.js --connect https://hub.example.com
+```
+
+首次启动时，Agent 会自动调用 `POST /agent/register` 获取单机独立的 `nt_...` 令牌，并以 `0600` 权限落盘到 `~/.local/share/host-repl-mcp/agent-credentials.json`，后续重启自动复用无需重复注册。可通过 `--node-id <name>`、`--description "<text>"`、`--tags "linux,gpu"` 自定义元信息。
+
+### 方式 B：预配置静态 Token
+
+如果你在 `nodes.json` 中静态定义了该 Agent：
 
 ```bash
 HOST_REPL_NODE_ID=mac \
@@ -78,11 +95,19 @@ HOST_REPL_NODE_TOKEN="replace-with-random-token-for-mac" \
 node dist/cli/agent.js --connect https://hub.example.com
 ```
 
-如果你需要指定传输协议，你传入 `--transport ws` 或 `--transport sse`。
+如果你需要指定传输协议，传入 `--transport ws` 或 `--transport sse`。
 
-## Fleet 控制面板
+## Fleet 控制面板与节点管理 API
 
-你在浏览器中打开 `https://hub.example.com/` 并使用 `HOST_REPL_OAUTH_PASSWORD` 登录。控制面板展示各节点的在线状态、元信息、探活延迟、工具能力以及近期审计日志。
+你在浏览器中打开 `https://hub.example.com/` 并使用 `HOST_REPL_OAUTH_PASSWORD` 登录。控制面板展示各节点的在线状态、元信息、探活延迟、工具能力及近期审计日志，并支持在**不重启 Hub** 的前提下审批待激活机器、轮换单机 Token、切换默认节点或删除动态节点。
+
+所有 `/api/nodes*` 接口均支持控制面板会话 Cookie（变更请求会校验同源 `Origin`）或 Bearer Token（静态 `token` 文件或 OAuth access token）：
+
+- `GET /api/nodes` — 列出全部静态与动态节点（包含 `pending`）、统计计数与 Hub 功能开关。
+- `POST /api/nodes/:id/approve` — 批准处于 `pending` 状态的动态节点。
+- `POST /api/nodes/:id/rotate-token` — 签发新的一次性 `nt_...` Token，并立即断开该节点当前连接。
+- `POST /api/nodes/:id/default` — 为任意 `active` 静态或动态节点持久化设置 `default_node`（`pending` 节点返回 `409`）。
+- `DELETE /api/nodes/:id` — 删除动态节点、断开其当前连接并在必要时自动回退 `default_node`（静态节点返回 `400`）。
 
 ![Host REPL 控制面板](/images/hub-dashboard-zh.png)
 

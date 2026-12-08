@@ -50,7 +50,10 @@ description: 环境变量与状态目录文件参考。
 | `HOST_REPL_HUB_URL` | — | `dist/cli/agent.js` 连接该 Hub 基础地址（对应 `--connect`）。 |
 | `HOST_REPL_NODE_TOKEN` | — | `dist/cli/agent.js` 使用该单节点 Bearer Token 鉴权（优先于本地凭据与自动注册）。 |
 | `HOST_REPL_NODE_ID` | 规范化主机名 | `dist/cli/agent.js` 发送该显式节点 ID 或用于自动注册（对应 `--node-id`）。 |
-| `HOST_REPL_ENROLL_TOKEN` | — | 无显式或本地保存的 Token 时，调用 `POST /agent/register` 自动注册（对应 `--enroll`）。 |
+| `HOST_REPL_ENROLL_TOKEN` | — | 共享注册密钥（Bearer Token）。在 Node.js Hub（`server.js`）侧启用 `POST /agent/register`；在 `agent.js` 侧无显式或本地凭据时触发自动注册（对应 `--enroll`）。 |
+| `HOST_REPL_ENROLL_AUTO_APPROVE` | `1` | Node.js Hub 设置：`1` 立即激活新注册主机，`0` 进入 `pending` 队列等待控制面板或 API 批准。 |
+| `HOST_REPL_MAX_DYNAMIC_NODES` | `50` | Node.js Hub 允许保存的动态注册主机上限（范围 `1..500`）。 |
+| `HOST_REPL_DYNAMIC_NODES_FILE` | `<stateDir>/dynamic-nodes.json` | Node.js Hub 保存动态节点（仅 SHA-256 哈希）与持久化 `default_node` 的原子 `0600` JSON 文件路径。 |
 | `HOST_REPL_CREDENTIALS_PATH` | `<stateDir>/agent-credentials.json` | `dist/cli/agent.js` 按 Hub 保存自动注册凭据的路径，权限 `0600`（对应 `--credentials`）。 |
 | `HOST_REPL_NODE_DESC` | — | 自动注册时上报的可选机器描述（对应 `--description`）。 |
 | `HOST_REPL_NODE_TAGS` | — | 自动注册时上报的可选逗号分隔标签（对应 `--tags`）。 |
@@ -101,6 +104,7 @@ description: 环境变量与状态目录文件参考。
 ~/.local/share/host-repl-mcp/
 ├── token                 # 静态 Bearer Token（0600）
 ├── agent-credentials.json # Agent 自动注册的按 Hub 凭据（0600）
+├── dynamic-nodes.json     # Node.js Hub 动态注册节点与持久化默认节点（0600）
 ├── mcp-servers.json      # 上游 MCP 服务配置
 ├── audit.jsonl           # 工具与 Hub 审计日志
 ├── oauth-state.json      # 入站 OAuth 2.1 客户端与令牌
