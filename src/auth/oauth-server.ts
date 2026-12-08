@@ -707,10 +707,11 @@ export class InboundOAuthServer {
           return c.json({ error: "invalid_grant", error_description: "Client mismatch" }, 400);
         }
 
-        // Rotate refresh token
-        this.refreshTokens.delete(refreshToken);
+        // Reuse and slide-extend the existing refresh token instead of strictly rotating it.
+        // Multi-session MCP clients (e.g. Gemini) may issue concurrent refresh requests with the
+        // same refresh_token; deleting it immediately causes the second request to fail with
+        // invalid_grant and drops the connector authorization.
         const nextAccess = randomToken(32);
-        const nextRefresh = randomToken(32);
         const now = Date.now();
         this.accessTokens.set(nextAccess, {
           client_id: record.client_id,
@@ -718,7 +719,7 @@ export class InboundOAuthServer {
           resource: record.resource,
           expires_at: now + this.accessTokenTtlSec * 1000,
         });
-        this.refreshTokens.set(nextRefresh, {
+        this.refreshTokens.set(refreshToken, {
           client_id: record.client_id,
           scope: record.scope,
           resource: record.resource,
@@ -730,7 +731,7 @@ export class InboundOAuthServer {
           access_token: nextAccess,
           token_type: "Bearer",
           expires_in: this.accessTokenTtlSec,
-          refresh_token: nextRefresh,
+          refresh_token: refreshToken,
           scope: record.scope,
         });
       }
