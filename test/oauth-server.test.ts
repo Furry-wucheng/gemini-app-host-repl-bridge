@@ -137,7 +137,7 @@ describe("InboundOAuthServer (OAuth 2.1)", () => {
     const tok = (await tokRes.json()) as { access_token: string; refresh_token: string };
     expect(oauth.verifyAccessToken(`Bearer ${tok.access_token}`)).toBe(true);
 
-    // 6. Refresh token rotation
+    // 6. Refresh token reuse (safe across concurrent multi-session refreshes)
     const refRes = await app.request("https://mcp.example.com/oauth/token", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -149,7 +149,23 @@ describe("InboundOAuthServer (OAuth 2.1)", () => {
     });
     expect(refRes.status).toBe(200);
     const refreshed = (await refRes.json()) as { access_token: string; refresh_token: string };
+    expect(refreshed.refresh_token).toBe(tok.refresh_token);
     expect(oauth.verifyAccessToken(`Bearer ${refreshed.access_token}`)).toBe(true);
+
+    // Second refresh with the same refresh_token still succeeds (no invalid_grant race)
+    const refRes2 = await app.request("https://mcp.example.com/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: tok.refresh_token,
+        client_id: reg.client_id,
+      }),
+    });
+    expect(refRes2.status).toBe(200);
+    const refreshed2 = (await refRes2.json()) as { access_token: string; refresh_token: string };
+    expect(refreshed2.refresh_token).toBe(tok.refresh_token);
+    expect(oauth.verifyAccessToken(`Bearer ${refreshed2.access_token}`)).toBe(true);
 
     // 7. Revoke access token
     const revRes = await app.request("https://mcp.example.com/oauth/revoke", {
