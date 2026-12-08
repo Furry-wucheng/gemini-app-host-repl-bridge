@@ -68,6 +68,19 @@ description: Reference for environment variables and state directory files.
 | `HOST_REPL_IDP_ALLOWED_EMAILS` | — | Comma-separated allowlist of authorized user emails. |
 | `HOST_REPL_IDP_ALLOWED_USERS` | — | Comma-separated allowlist of authorized `sub` or username values. |
 
+## Background Job Wake-on-Exit (SMTP)
+
+Configure these variables on the Hub to enable `shell_bg_start(..., notify_on_exit: true)` wake-up emails for both local and remote nodes:
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `HOST_REPL_SMTP_HOST` | `smtp.gmail.com` | TLS SMTP server hostname. |
+| `HOST_REPL_SMTP_PORT` | `465` | Implicit TLS SMTP port. |
+| `HOST_REPL_SMTP_USER` | — | SMTP login username / sender email address (required to enable wake emails). |
+| `HOST_REPL_SMTP_PASS` | — | SMTP password or Gmail App Password (required to enable wake emails). |
+| `HOST_REPL_WAKE_TO` | `HOST_REPL_SMTP_USER` | Recipient email address for `[REPL-DONE:<job_id>]` notifications. |
+| `HOST_REPL_WAKE_FROM_NAME` | `Host REPL Bridge` | Display name in the `From` header. |
+
 ## State Directory Layout
 
 ```text

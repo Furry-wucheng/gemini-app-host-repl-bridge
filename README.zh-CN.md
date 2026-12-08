@@ -46,11 +46,11 @@ npm run lint      # Biome 代码检查与格式校验
 
 - `shell_exec`：在宿主机执行 Shell 命令，支持 `cwd`、`env`、`timeout_ms` 与有状态 `session_id`。
 - `shell_session_reset`：重置 Shell 会话（`*` 清空全部）。
-- `shell_bg_start` / `shell_bg_status` / `shell_bg_kill`：管理后台 Shell 进程。
+- `shell_bg_start` / `shell_bg_status` / `shell_bg_kill`：管理后台 Shell 进程，支持 `notify_on_exit` 退出邮件唤醒回调（`[REPL-DONE:<job_id>]`），同时覆盖本机与远端节点。
 - `js_eval`：持久化 Node.js `vm.Context` REPL，支持 `require`、动态 `import()`、`fetch`、控制台输出捕获与顶层 `await`（最近结果保存在 `$_`）。
 - `js_reset`：重置 JS REPL 会话（`*` 清空全部）。
 - `read_image`：从任意节点（Node.js、Go/Android Agent、SSH）读取图片并以原生 MCP 图片块返回。
-- `host_status`：查看运行状态、活跃会话与后台任务。
+- `host_status`：查看运行状态、活跃会话、后台任务与 `wake_mailer` 唤醒发件状态。
 
 ## 在 `js_eval` 中使用上游 MCP 工具
 
@@ -86,6 +86,7 @@ npm run lint      # Biome 代码检查与格式校验
 - 状态目录：`~/.local/share/host-repl-mcp`（通过 `HOST_REPL_DIR` 覆盖）
 - 交互式 Shell 环境变量继承：默认开启（启动时捕获一次交互式登录 Shell 如 `~/.zshrc` 导出的环境变量与 `PATH`，供 `shell_exec` 与 `js_eval` 使用；设置 `HOST_REPL_INHERIT_SHELL_ENV=0` 关闭，通过 `HOST_REPL_SHELL_ENV_TIMEOUT_MS` 调整超时）
 - 审计日志：`~/.local/share/host-repl-mcp/audit.jsonl`（设置 `HOST_REPL_AUDIT=0` 关闭）
+- 后台任务退出邮件唤醒（可选）：在 Hub 配置 `HOST_REPL_SMTP_USER`、`HOST_REPL_SMTP_PASS`、`HOST_REPL_WAKE_TO`（可选 `HOST_REPL_SMTP_HOST`、`HOST_REPL_SMTP_PORT`、`HOST_REPL_WAKE_FROM_NAME`）即可开启 `shell_bg_start(..., notify_on_exit: true)` 回调
 - 直接 stdio 模式：`npm run stdio`（或 `node dist/cli/server.js --stdio`）
 - 卸载：`bash scripts/uninstall.sh`
 

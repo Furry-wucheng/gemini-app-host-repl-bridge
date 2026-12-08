@@ -29,8 +29,23 @@ Host REPL Bridge exposes 8 core MCP tools. Hub mode adds `list_nodes` and `read_
 ### `shell_bg_start`, `shell_bg_status`, `shell_bg_kill`
 
 - `shell_bg_start` starts a background command and returns its `job_id` and `pid`.
-- `shell_bg_status` returns the status and recent output of one `job_id`, or lists all jobs when you omit `job_id`.
+- `shell_bg_status` returns the status, recent output, and optional `wake` delivery status of one `job_id`, or lists all jobs when you omit `job_id`.
 - `shell_bg_kill` sends `SIGTERM`, `SIGKILL`, `SIGINT`, or `SIGHUP` to a background job.
+
+#### Wake-on-Exit Email Callback (`notify_on_exit`)
+
+For long-running commands where an AI session should resume automatically after the user leaves, pass `notify_on_exit: true` to `shell_bg_start` (requires Hub SMTP variables in [Configuration](/docs/configuration#background-job-wake-on-exit-smtp)):
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `notify_on_exit` | `boolean` | When `true`, the Hub sends a wake-up email (`[REPL-DONE:<job_id>]`) as soon as the job exits. Fails fast before spawning if SMTP is not configured. |
+| `wake_note` | `string` | Optional continuation instructions or context embedded in the wake-up email body. |
+| `wake_tail_bytes` | `number` | Max trailing bytes of stdout/stderr included in the wake-up email (default `8192`, max `32768`). |
+
+How it works across local and remote nodes:
+- **Local node**: attaches directly to the child process `close` event so stdout/stderr flush completely before sending.
+- **Remote nodes**: the Hub strips wake parameters before forwarding `shell_bg_start`, polls `shell_bg_status` in the background until `running: false`, and sends the email from the Hub (no SMTP credentials needed on remote agents).
+- **Ephemeral per-job Gmail monitor**: `shell_bg_start` returns `wake.gmail_filter` (for example `from:me to:me subject:"[REPL-DONE:bg_18f25dd3]"`). Pair it with a temporary per-job Gmail monitor in the current Gemini Task session (with an expiration `end_time`) so the original session wakes up with full context intact and marks the temporary schedule completed after resuming.
 
 ## Node.js REPL
 
