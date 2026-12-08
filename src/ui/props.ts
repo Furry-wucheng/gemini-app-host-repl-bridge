@@ -16,11 +16,19 @@ const CAT_ASLEEP =
 const CAT_LEAPING =
   '<g class="pose fly"><path class="tail" d="M22 48C8 46 0 36-6 26"/><path class="tail" d="M28 55 8 66M36 58 24 74M66 57l14 15M74 54l20 10"/><ellipse class="fur" cx="48" cy="50" rx="33" ry="14"/><path class="fur" d="M68 34 65 14l14 10zM84 28l8-16 5 18z"/><ellipse class="fur" cx="81" cy="40" rx="17" ry="14"/><ellipse class="white" cx="93" cy="45" rx="5.5" ry="4.5"/><ellipse class="iris" cx="86" cy="37" rx="3.6" ry="4.4"/><ellipse cx="87" cy="37" rx="1.6" ry="3.4"/></g>';
 
+export const CAT = `<svg viewBox="0 0 100 90">${CAT_SITTING}${CAT_ASLEEP}${CAT_LEAPING}</svg><i class="z">z</i><i class="z">z</i>`;
+
+export const PLANE =
+  '<svg class="plane" viewBox="-24 -18 48 36"><path class="top" d="M-22-14 24 0-12 0z"/><path class="side" d="M-22 14 24 0-12 0z"/><path class="keel" d="M-12 0 24 0-14 8z"/></svg>';
+
+export const CLOUD =
+  '<span class="cloud"><svg viewBox="0 0 130 58"><path d="M36 57a20 20 0 0 1-3-39.8 27 27 0 0 1 52-5A22 22 0 1 1 98 57z"/></svg><u></u><u></u><u></u><u></u><u></u><u></u></span>';
+
 /** What the play script moves about. It clones these, so nothing here shows by itself. */
 export const TOYS = `<template id="toys">
-<span class="cat sit"><svg viewBox="0 0 100 90">${CAT_SITTING}${CAT_ASLEEP}${CAT_LEAPING}</svg><i class="z">z</i><i class="z">z</i></span>
-<svg class="plane" viewBox="-24 -18 48 36"><path class="top" d="M-22-14 24 0-12 0z"/><path class="side" d="M-22 14 24 0-12 0z"/><path class="keel" d="M-12 0 24 0-14 8z"/></svg>
-<span class="cloud"><svg viewBox="0 0 130 58"><path d="M36 57a20 20 0 0 1-3-39.8 27 27 0 0 1 52-5A22 22 0 1 1 98 57z"/></svg><u></u><u></u><u></u><u></u><u></u><u></u></span>
+<span class="cat sit">${CAT}</span>
+${PLANE}
+${CLOUD}
 <svg class="bolt" viewBox="0 0 34 60"><path d="M20 0 2 34h12L8 60l24-36H19z"/></svg>
 <div class="ball" aria-hidden="true"><svg viewBox="0 0 92 92"></svg></div>
 </template>`;

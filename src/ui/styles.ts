@@ -3,6 +3,8 @@
  *
  * Every colour, size and easing used by a page is a custom property declared in TOKENS. Pages are
  * self-contained HTML, so these strings are inlined: no web font, no external request.
+ *
+ * The documentation site uses what is exported here too (docs/src/lib/desk.ts).
  */
 
 const DARK = `
@@ -48,7 +50,7 @@ const DARK = `
   --shadow: rgb(0 0 0 / .5);
 `;
 
-const TOKENS = `
+export const TOKENS = `
 :root {
   color-scheme: light dark;
 
@@ -204,7 +206,8 @@ button, input, select { font: inherit; color: inherit; }
 }
 `;
 
-const PROPS = `
+/** The plant and the desk lamp of props.ts. */
+export const PROPS = `
 .prop { display: none; position: absolute; overflow: visible; pointer-events: none; width: calc(120px * var(--u, 1)); height: calc(170px * var(--u, 1)); }
 .arm { fill: none; stroke: var(--metal-2); stroke-width: 7; stroke-linejoin: round; }
 .stand { fill: var(--metal-2); }
@@ -216,61 +219,9 @@ const PROPS = `
 .rim { fill: var(--pot-2); }
 `;
 
-/** Wall, desk and the devices that stand on it. `--u` scales the drawings; 1em is 10px at scale 1. */
-const DASHBOARD = `
-.scene { background: var(--wall); }
-.intro { padding-block: clamp(.5rem, 2vw, 1.25rem) 1rem; }
-.intro h1 { max-width: 34ch; }
-.sub { margin-top: .5rem; color: var(--ink-wall); font-size: var(--t-lg); max-width: 48rem; }
-.updated { color: var(--ink-wall); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
-.stale { display: flex; gap: .5rem; width: fit-content; margin-bottom: 1rem; }
-
-.room {
-  --u: 1; --cols: 1; --min: 8.5rem; --span: 0px; --cap: 5.25rem; --h: calc(212px * var(--u) + 3rem);
-  position: relative;
-  background:
-    linear-gradient(var(--desk) 0 0) bottom / 100% 2px no-repeat,
-    repeating-linear-gradient(var(--wall) 0 var(--h), var(--desk) var(--h) calc(var(--h) + var(--cap)));
-}
-.room:has(> .desk[hidden]) { height: calc(var(--h) + 1px); }
-.room > .prop { bottom: var(--cap); }
-.room > .desk[hidden] ~ .prop { bottom: 1px; }
-.lamp { right: calc(50% + var(--span) / 2 + 72px); }
-.plant { left: calc(50% + var(--span) / 2 + 72px); }
-.desk {
-  display: grid; grid-template-columns: repeat(var(--cols), auto); justify-content: space-around; column-gap: 8px;
-  padding-inline: max(var(--gutter), calc((100% - var(--desk-max)) / 2));
-}
-@media (min-width: 90rem) { .room { --desk-max: 84rem; } }
-@media (min-width: 115rem) { .room { --desk-max: 96rem; } }
-[data-few="true"] > .desk { justify-content: center; column-gap: 72px; }
-@media (min-width: 60rem) { [data-few="true"] > .prop { display: block; } }
-.desk > li { min-width: max(var(--min), var(--w) * var(--u)); }
-.dev {
-  display: grid; grid-template: var(--h) var(--cap) / minmax(0, 1fr); justify-items: center;
-  width: 100%; min-width: var(--min); padding: 0; border: 0; background: none;
-  cursor: pointer; -webkit-tap-highlight-color: transparent;
-}
-.dev:focus-visible { outline: none; }
-.dev:focus-visible .tag { outline: 2px solid var(--accent); outline-offset: 2px; }
-.art { align-self: end; font-size: calc(10px * var(--u)); line-height: 1; transform-origin: bottom; transition: transform .22s var(--ease); }
-.dev:active .art { transform: scale(.98); }
-.tag {
-  align-self: start; display: grid; max-width: min(100%, 16rem); margin-top: .5rem; padding: .375rem .875rem;
-  border-radius: .75rem; line-height: 1.35; transition: background-color .14s ease;
-}
-.tag b { font-size: var(--t-lg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tag span { color: var(--ink-2); font-size: var(--t-sm); }
-.dev.off .tag span, .dev.pending .tag span, .cab.some-off .tag span { color: var(--warn); }
-.dev.pending .art, .mini.pending .art { opacity: .72; }
-.dev[aria-pressed="true"] .tag { background: var(--ink); color: var(--desk); }
-.dev[aria-pressed="true"] .tag span { color: inherit; }
-@media (hover: hover) {
-  .dev:hover .art { transform: translateY(-4px); }
-  .dev:hover .tag { background: var(--field); }
-  .dev[aria-pressed="true"]:hover .tag { background: var(--ink); }
-}
-
+/** The devices. 1em is 10px at scale 1; whatever holds them sets the scale as `--u`. */
+export const DEVICES = `
+.art { font-size: calc(10px * var(--u, 1)); line-height: 1; }
 .scr { display: block; background: var(--bezel); }
 .glass {
   display: flex; flex-direction: column; gap: .62em; height: 100%; padding: 1.1em 1.2em; overflow: hidden;
@@ -316,6 +267,63 @@ const DASHBOARD = `
 .cabinet .bay::before { content: ""; width: .6em; height: .6em; border-radius: 50%; background: var(--led); }
 .cabinet .bay::after { content: ""; width: 7em; height: .5em; border-radius: .2em; background: var(--rack-slot); }
 .cabinet .bay.lost::before { background: var(--screen-bad); }
+`;
+
+/** Wall, desk and what is written on them. */
+const DASHBOARD = `
+.scene { background: var(--wall); }
+.intro { padding-block: clamp(.5rem, 2vw, 1.25rem) 1rem; }
+.intro h1 { max-width: 34ch; }
+.sub { margin-top: .5rem; color: var(--ink-wall); font-size: var(--t-lg); max-width: 48rem; }
+.updated { color: var(--ink-wall); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+.stale { display: flex; gap: .5rem; width: fit-content; margin-bottom: 1rem; }
+
+.room {
+  --u: 1; --cols: 1; --min: 8.5rem; --span: 0px; --cap: 5.25rem; --h: calc(212px * var(--u) + 3rem);
+  position: relative;
+  background:
+    linear-gradient(var(--desk) 0 0) bottom / 100% 2px no-repeat,
+    repeating-linear-gradient(var(--wall) 0 var(--h), var(--desk) var(--h) calc(var(--h) + var(--cap)));
+}
+.room:has(> .desk[hidden]) { height: calc(var(--h) + 1px); }
+.room > .prop { bottom: var(--cap); }
+.room > .desk[hidden] ~ .prop { bottom: 1px; }
+.lamp { right: calc(50% + var(--span) / 2 + 72px); }
+.plant { left: calc(50% + var(--span) / 2 + 72px); }
+.desk {
+  display: grid; grid-template-columns: repeat(var(--cols), auto); justify-content: space-around; column-gap: 8px;
+  padding-inline: max(var(--gutter), calc((100% - var(--desk-max)) / 2));
+}
+@media (min-width: 90rem) { .room { --desk-max: 84rem; } }
+@media (min-width: 115rem) { .room { --desk-max: 96rem; } }
+[data-few="true"] > .desk { justify-content: center; column-gap: 72px; }
+@media (min-width: 60rem) { [data-few="true"] > .prop { display: block; } }
+.desk > li { min-width: max(var(--min), var(--w) * var(--u)); }
+.dev {
+  display: grid; grid-template: var(--h) var(--cap) / minmax(0, 1fr); justify-items: center;
+  width: 100%; min-width: var(--min); padding: 0; border: 0; background: none;
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.dev:focus-visible { outline: none; }
+.dev:focus-visible .tag { outline: 2px solid var(--accent); outline-offset: 2px; }
+.art { align-self: end; transform-origin: bottom; transition: transform .22s var(--ease); }
+.dev:active .art { transform: scale(.98); }
+.tag {
+  align-self: start; display: grid; max-width: min(100%, 16rem); margin-top: .5rem; padding: .375rem .875rem;
+  border-radius: .75rem; line-height: 1.35; transition: background-color .14s ease;
+}
+.tag b { font-size: var(--t-lg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag span { color: var(--ink-2); font-size: var(--t-sm); }
+.dev.off .tag span, .dev.pending .tag span, .cab.some-off .tag span { color: var(--warn); }
+.dev.pending .art, .mini.pending .art { opacity: .72; }
+.dev[aria-pressed="true"] .tag { background: var(--ink); color: var(--desk); }
+.dev[aria-pressed="true"] .tag span { color: inherit; }
+@media (hover: hover) {
+  .dev:hover .art { transform: translateY(-4px); }
+  .dev:hover .tag { background: var(--field); }
+  .dev[aria-pressed="true"]:hover .tag { background: var(--ink); }
+}
+
 .cab .tag b { white-space: normal; text-wrap: balance; }
 .cab[aria-expanded="true"] .tag { background: var(--field); }
 
@@ -509,5 +517,5 @@ body {
 }
 `;
 
-export const DASHBOARD_CSS = TOKENS + BASE + PROPS + DASHBOARD;
+export const DASHBOARD_CSS = TOKENS + BASE + PROPS + DEVICES + DASHBOARD;
 export const SOLO_CSS = TOKENS + BASE + PROPS + SOLO;
